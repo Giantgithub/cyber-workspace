@@ -30,6 +30,7 @@ from uuid import UUID
 HERE = Path(__file__).resolve().parent
 # A fresh installation never reads the service data or credentials of another copy.
 sys.path.insert(0, str(HERE))
+from cw import routing
 from cw.settings import DATA as HOME
 
 DATA = HOME / "client"
@@ -275,7 +276,7 @@ def desk_binding(src, proj, sid):
     return sha(src, proj["pkey"], sid)
 
 
-def register(db, path, key, caption):
+def register(db, path, key, caption, *, container=None):
     p = Path(path).resolve(strict=True)
     validate_folder(p)
     if p in (Path("/"), Path.home()) or not re.fullmatch(r"[\w -]{1,30}", caption):
@@ -285,6 +286,8 @@ def register(db, path, key, caption):
         if old and (old["pkey"], old["caption"]) != (key, caption):
             raise Problem("already_registered")
         db.execute("INSERT OR IGNORE INTO projects VALUES(?,?,?)", (str(p), ident(key), caption))
+        if container is not None:
+            routing.set_container(db, p, container)
     return dict(project_key=key, registered=True)
 
 
@@ -358,6 +361,11 @@ def store_event(db, d, proj, event, summary, kind, now, task=None, result=None, 
     stream = d["stream"]
     seq = d["seq"] + 1
     eid = f"{stream}:{seq}"
+    previous = json.loads(d["last_ev"] or "{}")
+    if previous and previous["project_key"] != proj["pkey"]:
+        db.execute(
+            "INSERT OR IGNORE INTO seen VALUES(?,?,?)", (stream, "route-change:" + str(seq), seq)
+        )
     obj = dict(
         v=1,
         stream_id=stream,
@@ -535,6 +543,26 @@ def map_hook(db, src, p, now, extra=None):
                     return
     if not newturn and (not prev or d["closed"]):
         return
+    if ev == "PostToolUse" and cx and not newturn:
+        if d["phase"] == "standby" and prev.get("event") == "turn_end":
+            return
+        if p.get("tool_use_id"):
+            native = sha(d["turn"], ev, p["tool_use_id"])
+            if db.execute(
+                "SELECT 1 FROM seen WHERE stream=? AND k=?", (d["stream"], native)
+            ).fetchone():
+                return
+        tool_name = p.get("tool_name")
+    proj = routing.effective(
+        db,
+        d,
+        proj,
+        started=newturn,
+        workspace=p.get("cwd"),
+        payload=p if ev == "PostToolUse" else None,
+        call_id=p.get("tool_use_id") if cx else native,
+    )
+    project_changed = prev.get("project_key") != proj["pkey"]
     kind = "rule"
     event, summary = None, None
     if newturn:
@@ -584,19 +612,6 @@ def map_hook(db, src, p, now, extra=None):
         if prev.get("event") == event and prev["summary"] == summary:
             return
     else:
-        if ev == "PostToolUse" and cx:
-            if d["phase"] == "standby" and prev.get("event") == "turn_end":
-                return
-            if p.get("tool_use_id"):
-                native = sha(d["turn"], ev, p["tool_use_id"])
-            if (
-                native
-                and db.execute(
-                    "SELECT 1 FROM seen WHERE stream=? AND k=?", (d["stream"], native)
-                ).fetchone()
-            ):
-                return
-            tool_name = p.get("tool_name")
         action = {
             "apply_patch": "修改项目文件",
             "Edit": "修改项目文件",
@@ -610,7 +625,9 @@ def map_hook(db, src, p, now, extra=None):
             "search_web": "查阅资料",
             "view_image": "检查图像",
         }.get(tool_name)
-        if (
+        if project_changed:
+            event, summary = "activity", "正在处理" + proj["caption"] + "的本地任务。"
+        elif (
             action
             and prev.get("summary_kind") != "explicit"
             and (prev.get("summary_kind") == "fallback" or d["phase"] == "standby")
@@ -646,6 +663,7 @@ def issue_handle(db, src, p):
         turn = "t" + sha(ident(p["turn"]))[:18] if src == "codex" else ident(p["turn"])
         if not d or d["root"] != proj["root"] or d["turn"] != turn or d["closed"]:
             raise Problem("unbound")
+        proj = routing.effective(db, d, proj)
         if p.get("task_id"):
             task = ident(p["task_id"])
             db.execute(
@@ -692,6 +710,7 @@ def current(db, mode, p):
                 raise Problem("hook_managed")
         if d["root"] != proj["root"]:
             raise Problem("binding_mismatch")
+        proj = routing.effective(db, d, proj, started=event == "start", workspace=os.getcwd())
         summary = describe_safe(p.get("summary"))
         if not summary:
             raise Problem("invalid_summary")
@@ -968,7 +987,11 @@ class Notion:
                 or remote["seq"] >= e["seq"]
             ):
                 raise Problem("remote_conflict")
-            if remote["source"] != e["source"] or remote["project_key"] != e["project_key"]:
+            if remote["source"] != e["source"]:
+                raise Problem("identity_conflict")
+            if remote["project_key"] != e["project_key"] and not routing.allow_state_change(
+                getattr(self, "transition_db", None), remote, e, page_id, same
+            ):
                 raise Problem("identity_conflict")
             r = self.call("PATCH", "pages/" + page_id, {"properties": properties(e, dest)})
             if str(UUID(r["id"])) != page_id:
@@ -1032,6 +1055,12 @@ def doctor(db):
         "mode": transport() if active else "local_only",
         "queue": targets,
         "registered_roots": db.execute("SELECT count(*) FROM projects").fetchone()[0],
+        "container_roots": db.execute(
+            "SELECT count(*) FROM kv WHERE k GLOB 'container:*' AND v='1'"
+        ).fetchone()[0],
+        "project_changes": db.execute(
+            "SELECT count(*) FROM seen WHERE k GLOB 'route-change:*'"
+        ).fetchone()[0],
         "oldest_unconfirmed_seconds": max(0, int(time.time() - since)) if since else 0,
         "md_pending": db.execute("SELECT count(*) FROM desks WHERE md_dirty=1").fetchone()[0],
         "md_mirrored": db.execute(
@@ -1268,7 +1297,7 @@ def recover_metadata(db, meta, t, now, verify=False):
             new = store_event(
                 db,
                 dict(row),
-                proj,
+                routing.effective(db, row, proj),
                 ev,
                 desc,
                 "rule",
@@ -1311,6 +1340,7 @@ def recover_metadata(db, meta, t, now, verify=False):
                 row = db.execute("SELECT * FROM desks WHERE binding=?", (bind,)).fetchone()
             d = dict(row)
             d["turn"] = turn
+            proj = routing.effective(db, d, proj, started=True, workspace=meta["cwd"])
             new = store_event(
                 db,
                 d,
@@ -1397,12 +1427,13 @@ def reconcile(db, cfg, turns, now):
                 ):
                     continue
                 d["turn"] = turn
+                selected = routing.effective(db, d, proj, started=True, workspace=cfg["root"])
                 store_event(
                     db,
                     d,
-                    proj,
+                    selected,
                     "start",
-                    "收到" + proj["caption"] + "项目的新请求。",
+                    "收到" + selected["caption"] + "项目的新请求。",
                     "fallback",
                     start,
                     native="start:" + turn,
@@ -1424,7 +1455,14 @@ def reconcile(db, cfg, turns, now):
             if last["summary_kind"] == "explicit" and ev == "turn_end":
                 desc, kind = last["summary"], "explicit"
             obj = store_event(
-                db, d, proj, ev, desc, kind, max(d["last_at"], end), task=last.get("task_id")
+                db,
+                d,
+                routing.effective(db, d, proj),
+                ev,
+                desc,
+                kind,
+                max(d["last_at"], end),
+                task=last.get("task_id"),
             )
             put(db, "pilot_event", obj["event_id"])
 
@@ -1512,6 +1550,8 @@ def drain(db, client=None, limit=12):
                     break
                 if client is None:
                     client = destination()
+                if isinstance(client, Notion):
+                    client.transition_db = db
                 e = json.loads(row["payload"])
                 try:
                     page = client.send(row["target"], e, row["err"])
@@ -1614,6 +1654,12 @@ def main():
     x.add_argument("root")
     x.add_argument("key")
     x.add_argument("caption")
+    x.add_argument(
+        "--container",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Infer child projects below a multi-project root",
+    )
     for name in ("hook", "hooks", "install-hook", "bind"):
         x = sp.add_parser(name)
         x.add_argument("source", choices=SOURCES)
@@ -1653,7 +1699,7 @@ def main():
         print(dump(result))
         return
     if a.cmd == "register":
-        r = register(db, a.root, a.key, a.caption)
+        r = register(db, a.root, a.key, a.caption, container=a.container)
         if transport() == "local":
             from cw.engine import Local
 

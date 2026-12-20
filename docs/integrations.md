@@ -10,6 +10,7 @@
 | CW_TRANSPORT | local | local、off、http、notion 四选一 |
 | CW_TIMEZONE | UTC | 服务器日、周统计的 IANA 时区，浏览器时间戳用本地时区 |
 | CW_DISCOVER | 0 | 设为 1 后自动接收未登记目录及空工作区 |
+| CW_ADAPTIVE | 1 | 在已允许的范围内识别项目边界，设为 0 可关闭自适应 |
 | CW_PROJECT_MD | 0 | 设为 1 后将 Markdown 快照保存到项目目录 |
 | CW_CODEX_CLI | codex | 可选补登查询的 Codex 可执行文件 |
 | CW_ENDPOINT | http://127.0.0.1:8765 | HTTP 目标站点，不含接口路径、口令和查询串 |
@@ -22,7 +23,7 @@
 
 ### 采集与目录识别
 
-同一项目可以多次登记不同工作树，使用相同项目键。最长路径优先匹配。没有手工登记时，显式启用 CW_DISCOVER 后，未归类项目使用 unassigned；无有效工作区时使用 temporary。Antigravity 在 cwd 为空时可使用唯一挂载目录，多目录歧义时按临时工位处理。
+同一项目可以多次登记不同工作树，使用相同项目键。最长路径优先匹配。没有手工登记时，显式启用 CW_DISCOVER 后，可识别的仓库使用匿名键，未归类项目使用 unassigned，无有效工作区时使用 temporary。Antigravity 在 cwd 为空时可使用唯一挂载目录，多目录歧义时按临时工位处理。多项目父目录可以用 [--container](adaptive-projects.md) 启用子目录识别。
 
 Hook 收到真实请求或实际执行证据后才建立工作记录。Codex 子线程不单独抢占主工位。Antigravity 的多次模型调用会合并。回答结束进入待命，任务成功需要执行器提供独立验收回执。相同工位、同一自然日写同一个 Markdown 快照，项目快照目录内创建单独的 Git 忽略规则。程序拒绝覆盖手改的快照。无权限写入项目目录时可降级保存到本机运行目录。
 

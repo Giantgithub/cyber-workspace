@@ -32,6 +32,18 @@ python3 cyberctl hooks antigravity
 - 本地模式下 `app.py` 每约两秒消费本机队列。若单独使用上传端，执行 `./cyber-sync drain` 投递一个批次，`python3 cyberctl doctor` 查看积压、告警和回执。应用和钩子应使用同一个 CW_HOME。独立运行时可定时调用 drain，或在 macOS 用 `python3 cyberctl plist` 打印可审查的启动项模板。
 - 只在**受信任的独立程序目录**部署采集器。安装命令会生成绝对路径，移动代码后需重新生成。不要将自己生成的 hooks.json、工程目录和凭据放进公共仓库。
 
+## 自适应项目识别 · v0.2.0
+
+Codex 和 Antigravity 都可以从同一个上级目录启动。登记多项目工作区后，采集器根据最近的工具路径更新工位归属。未经命名的子项目使用匿名标识，工作目录名不会随推断结果上传。
+
+```sh
+python3 cyberctl register "/path/to/projects" studio "工作区" --container
+python3 cyberctl register "/path/to/projects/client" client "客户端"
+python3 cyberctl doctor
+```
+
+支持显式子项目、Git 仓库及工作树、九种包与构建标记、普通子目录和跨项目活动。查看[匹配优先级、防抖、匿名化及回退规则](docs/adaptive-projects.md)。
+
 ## 最小数据流
 
 ```text
@@ -65,7 +77,7 @@ python3 tests/smoke.py
 | 在多个设备汇总 | 上传端配置 `CW_TRANSPORT=http`，使用受保护的 HTTPS 接收入口 |
 | 通过 Notion 中转 | 显式配置两张数据源和专用令牌，使用 `extensions.notion` 导入 |
 | 固定成员或 Grok Bot | 用 `--roster` 提供自己的名册。可选的 `extensions.grok` 将外部事件映射为通用角色 |
-| 自动识别未登记项目 | 选择启用 `CW_DISCOVER=1`。项目键使用 unassigned 或 temporary，避免用路径作名称 |
+| 自动识别未登记项目 | 选择启用 `CW_DISCOVER=1`。可识别的仓库使用匿名键，其他目录回退为 unassigned 或 temporary |
 | 项目内查看当天状态 | 选择启用 `CW_PROJECT_MD=1`。每个工位每天写一份 Markdown，忽略目录与冲突保护见说明 |
 | 旧会话补登 | 自行启用本地 Codex 轮次元数据扫描，默认关闭 |
 

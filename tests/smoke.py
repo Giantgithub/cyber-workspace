@@ -114,8 +114,56 @@ def run():
                 time.sleep(0.4)
             assert len(get(api + "/daily")["items"]) == 4
             assert len(get(api + "/archive")["items"]) == 4
+            # Exercise the same routing policy across both native wire formats.
+            # The folder name must not become a public project key or summary.
+            child = repo / "UNPUBLISHED_FIXTURE"
+            child.mkdir()
+            (child / "package.json").touch()
+            command("cyberctl", "register", str(repo), "demo", "演示", "--container", **remote)
+            for i in range(2):
+                command(
+                    "cyberctl",
+                    "hook",
+                    "codex",
+                    data={
+                        "session_id": "hello",
+                        "turn_id": "t1",
+                        "cwd": str(repo),
+                        "hook_event_name": "PostToolUse",
+                        "tool_name": "exec_command",
+                        "tool_use_id": str(i),
+                        "tool_input": {"workdir": str(child)},
+                    },
+                    **remote,
+                )
+                command(
+                    "cyberctl",
+                    "hook",
+                    "antigravity",
+                    data={
+                        "conversationId": "world",
+                        "cwd": str(repo),
+                        "hookEventName": "PostToolUse",
+                        "toolCall": {
+                            "id": str(i),
+                            "name": "run_command",
+                            "args": {"Cwd": str(child)},
+                        },
+                    },
+                    **remote,
+                )
+            queue = json.loads(command("cyberctl", "drain", **remote))
+            assert not queue["issues"], queue
+            snapshot = get(api)
+            inferred = [d for d in snapshot["workstations"] if d["project_key"].startswith("auto-")]
+            assert len(inferred) == 2 and {d["source"] for d in inferred} == {
+                "codex",
+                "antigravity",
+            }
+            assert len({d["project_key"] for d in inferred}) == 1
+            assert "UNPUBLISHED_FIXTURE" not in json.dumps([snapshot, get(api + "/archive")])
             print(
-                "PASS: isolated demo, local delivery, authenticated HTTP, duplicate retry, Grok bridge, daily roll-up"
+                "PASS: isolated demo, local delivery, authenticated HTTP, duplicate retry, Grok bridge, daily roll-up, adaptive project routing for both clients"
             )
         finally:
             stop.set()

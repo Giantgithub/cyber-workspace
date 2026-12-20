@@ -15,7 +15,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-os.environ.update(CW_TRANSPORT="off", CW_DISCOVER="1", CW_PROJECT_MD="1")
+os.environ.update(CW_TRANSPORT="off", CW_DISCOVER="1", CW_PROJECT_MD="1", CW_ADAPTIVE="1")
 os.environ.pop("CW_HOME", None)
 SRC = Path(__file__).resolve().parent.parent
 loader = importlib.machinery.SourceFileLoader("cw", str(SRC / "cyberctl"))
@@ -356,7 +356,7 @@ class Tests(unittest.TestCase):
         cw.ingest(self.db, "codex", dict(data, hook_event_name="SessionStart"))
         self.assertFalse((repo / ".cyber-status").exists())
         a = cw.ingest(self.db, "codex", dict(data, hook_event_name="UserPromptSubmit"))
-        self.assertEqual(a["project_key"], "unassigned")
+        self.assertTrue(a["project_key"].startswith("auto-"))
         self.assertNotIn(repo.name, str(a))
         folder = repo / ".cyber-status"
         self.assertTrue(folder.is_dir())
@@ -504,6 +504,246 @@ class Tests(unittest.TestCase):
         )
         self.assertEqual(self.count(), 2)
 
+    def collection(self):
+        """Create disposable fixtures with no external workspace or user data."""
+        cw.register(self.db, self.root, "demo", "演示项目", container=True)
+        for item in ("red/sub", "blue/sub", "lib/.git", "known/src", "plain/sub", "tmp/ignored"):
+            (self.root / item).mkdir(parents=True, exist_ok=True)
+        cw.register(self.db, self.root / "known", "known", "已登记")
+        return cw.project(self.db, str(self.root))
+
+    def route_call(self, i, folder, turn="r1"):
+        return self.cx(
+            "PostToolUse",
+            turn=turn,
+            tool_name="exec_command",
+            tool_use_id=str(i),
+            tool_input={"workdir": folder, "cmd": "IGNORE_COMMAND_BODY"},
+        )
+
+    def latest(self, stream):
+        return json.loads(
+            self.db.execute("SELECT last_ev FROM desks WHERE stream=?", (stream,)).fetchone()[0]
+        )
+
+    def test_route_registered_child_and_turn_reset(self):
+        self.collection()
+        sid = self.cx()["stream_id"]
+        self.route_call(1, "known/src")
+        self.route_call(1, "known/src")
+        self.assertEqual(self.latest(sid)["project_key"], "demo")
+        self.route_call(2, "known")
+        self.assertEqual(self.latest(sid)["project_key"], "known")
+        self.assertEqual(self.cx("Stop")["project_key"], "known")
+        fresh = self.cx(turn="r2")
+        self.assertEqual(fresh["stream_id"], sid)
+        self.assertEqual(fresh["project_key"], "demo")
+        self.assertEqual(cw.doctor(self.db)["project_changes"], 2)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM desks").fetchone()[0], 1)
+
+    def test_route_two_clients_one_anonymous_project(self):
+        self.collection()
+        sid = self.cx()["stream_id"]
+        self.route_call(1, "plain")
+        self.route_call(2, "plain/sub")
+        self.assertEqual(self.latest(sid)["project_key"], "demo")
+        self.route_call(3, "plain")
+        key = self.latest(sid)["project_key"]
+        self.assertRegex(key, "^auto-[0-9a-f]{16}$")
+        ag = self.ag()["stream_id"]
+        for idx in range(3):
+            self.ag(
+                "PostToolUse",
+                toolCall={
+                    "id": str(idx),
+                    "name": "run_command",
+                    "args": {"Cwd": str(self.root / "plain/sub")},
+                },
+            )
+        self.assertEqual(self.latest(ag)["project_key"], key)
+        self.assertNotEqual(ag, sid)
+        self.db.close()
+        self.db = cw.setup()
+        self.assertEqual(
+            cw.routing.classify(self.db, cw.project(self.db, str(self.root)), "plain")["pkey"], key
+        )
+        outbound = self.db.execute("SELECT payload FROM events").fetchall()
+        for r in outbound:
+            for value in ("IGNORE_COMMAND_BODY", "PRIVATE_RAW_CANARY", "plain", str(self.root)):
+                self.assertNotIn(value, r[0])
+
+    def test_route_all_markers_and_git_file(self):
+        base = self.collection()
+        for name in cw.routing.MARKERS:
+            with self.subTest(marker=name):
+                marker = self.root / "red" / name
+                marker.touch()
+                self.assertEqual(
+                    cw.routing.classify(self.db, base, "red/sub")["origin"], "manifest"
+                )
+                marker.unlink()
+        (self.root / "red/.git").touch()
+        self.assertEqual(cw.routing.classify(self.db, base, "red/sub")["origin"], "git")
+        self.assertEqual(cw.routing.classify(self.db, base, "lib")["origin"], "git")
+        (self.root / "known/src/package.json").touch()
+        self.assertEqual(cw.routing.classify(self.db, base, "known/src")["pkey"], "known")
+
+    def test_route_container_is_opt_in(self):
+        child = self.root / "sub"
+        child.mkdir()
+        (child / "package.json").touch()
+        base = cw.project(self.db, str(self.root))
+        self.assertIsNone(cw.routing.classify(self.db, base, "sub"))
+        cw.register(self.db, self.root, "demo", "演示项目", container=True)
+        self.assertEqual(cw.routing.classify(self.db, base, "sub")["origin"], "manifest")
+        cw.register(self.db, self.root, "demo", "演示项目", container=False)
+        self.assertIsNone(cw.routing.classify(self.db, base, "sub"))
+
+    def test_route_discovery_remains_separate(self):
+        from unittest.mock import patch
+
+        self.collection()
+        other = self.p / "external"
+        other.mkdir()
+        with patch.dict(os.environ, CW_DISCOVER="0", CW_ADAPTIVE="1"):
+            with self.assertRaises(cw.Problem):
+                cw.ingest(
+                    self.db,
+                    "codex",
+                    dict(
+                        cwd=str(other),
+                        session_id="t",
+                        turn_id="1",
+                        hook_event_name="UserPromptSubmit",
+                    ),
+                )
+        with patch.dict(os.environ, CW_ADAPTIVE="0"):
+            self.cx()
+            for i in range(4):
+                self.route_call(i, "known")
+            self.assertEqual(
+                self.db.execute(
+                    "SELECT count(*) FROM seen WHERE k LIKE 'route-change:%'"
+                ).fetchone()[0],
+                0,
+            )
+
+    def test_route_rejects_unsafe_and_generic_paths(self):
+        base = self.collection()
+        (self.root / "escape").symlink_to(self.p)
+        for item in (
+            "",
+            "/",
+            "../outside",
+            "tmp/ignored",
+            "./.credentials",
+            "src",
+            "escape",
+            "$DATA",
+            "https://example.org/path",
+            "red/../blue",
+            "~/private",
+        ):
+            self.assertIsNone(cw.routing.classify(self.db, base, item), item)
+
+    def test_route_literal_shell_and_patch_evidence(self):
+        paths = cw.routing.tool_paths
+        for cmd in (
+            "cd -- 'red/sub' && true",
+            "git -C red/sub status",
+            ["git", "-C", "red/sub", "status"],
+            ["sh", "-lc", "cd red/sub; true"],
+        ):
+            self.assertEqual(
+                list(paths({"tool_name": "Bash", "tool_input": {"command": cmd}}, "codex")),
+                ["red/sub"],
+            )
+        self.assertEqual(
+            list(paths({"tool_name": "Bash", "tool_input": {"command": "echo red"}}, "codex")), []
+        )
+        patch = "*** Begin Patch\n*** Update File: known/abc.py\n+UNSAVED_CONTENT\n*** End Patch"
+        self.assertEqual(
+            list(paths({"tool_name": "apply_patch", "tool_input": patch}, "codex")),
+            ["known/abc.py"],
+        )
+
+    def test_route_canonical_workspace_alias(self):
+        base = self.collection()
+        launch = self.p / "shortcut"
+        launch.symlink_to(self.root)
+        for target in ("known", "lib", "red"):
+            with self.subTest(target=target):
+                self.assertEqual(
+                    cw.routing.classify(self.db, base, str(launch / target), str(launch)),
+                    cw.routing.classify(self.db, base, target),
+                )
+        self.assertIsNone(cw.routing.classify(self.db, base, str(launch / "known"), str(self.p)))
+        self.assertIsNone(cw.routing.classify(self.db, base, str(launch / "../other"), str(launch)))
+
+    def test_route_ambiguous_then_recovers(self):
+        self.collection()
+        sid = self.cx()["stream_id"]
+        for i, path in enumerate(("red", "blue", "red", "blue")):
+            self.route_call(i, path)
+        self.assertEqual(self.latest(sid)["project_key"], "multi-project")
+        for i in range(3):
+            self.route_call(10 + i, "known/src")
+        self.assertEqual(self.latest(sid)["project_key"], "known")
+        self.route_call(14, "lib")
+        self.assertEqual(self.latest(sid)["project_key"], "known")
+
+    def test_route_explicit_owner_keeps_assignment(self):
+        self.collection()
+        sid = self.cx()["stream_id"]
+        handle = cw.issue_handle(
+            self.db,
+            "codex",
+            dict(session="session-1", turn="r1", task_id="build", cwd=str(self.root)),
+        )
+        for i in range(3):
+            self.route_call(i, "known/src")
+        self.assertEqual(self.latest(sid)["project_key"], "demo")
+        cw.submit(
+            self.db,
+            "result",
+            dict(**handle, summary="检查完成。", task_id="build", result="completed"),
+        )
+        self.assertEqual(self.latest(sid)["project_key"], "demo")
+
+    def test_route_notion_ack_and_foreign_conflict(self):
+        self.collection()
+        self.cx()
+        cw.drain(self.db, self.n)
+        self.route_call(1, "known")
+        self.route_call(2, "known")
+        cw.drain(self.db, self.n)
+        self.assertEqual(len(self.n.rows["state"]), 1)
+        e = cw.extract(self.n.rows["state"][0], "state")
+        self.assertEqual(e["project_key"], "known")
+        self.assertEqual(cw.extract(self.n.rows["history"][0], "history")["project_key"], "demo")
+        self.assertEqual(cw.doctor(self.db)["issues"], [])
+        self.n.rows["state"][0]["id"] = str(uuid.uuid4())
+        self.cx(turn="r2")
+        cw.drain(self.db, self.n)
+        self.assertIn("identity_conflict", cw.doctor(self.db)["issues"])
+
+    def test_route_local_snapshot_and_archive(self):
+        from cw.engine import Local
+
+        self.collection()
+        local = Local(self.p / "archive.sqlite")
+        sid = self.cx()["stream_id"]
+        cw.drain(self.db, local)
+        self.route_call(1, "lib")
+        self.route_call(2, "lib")
+        cw.drain(self.db, local)
+        snap = local.snapshot()
+        self.assertEqual(len(snap["workstations"]), 1)
+        self.assertEqual(snap["workstations"][0]["thread_id"], sid)
+        self.assertTrue(snap["workstations"][0]["project_key"].startswith("auto-"))
+        local.daily()
+        self.assertEqual(len(local.store.query_daily_summaries()), 2)
+
     def test_process_hooks_and_locks(self):
         b = self.p / "bin"
         b.mkdir()
@@ -565,7 +805,7 @@ class Tests(unittest.TestCase):
                 lastUserInput="RAW_SECRET_PROMPT",
             ),
         )
-        self.assertEqual(e["project_key"], "unassigned")
+        self.assertTrue(e["project_key"].startswith("auto-"))
         self.assertNotIn(repo.name, str(e))
         self.assertNotIn("RAW_SECRET_PROMPT", str(list(self.db.iterdump())))
         self.assertTrue((repo / ".cyber-status").is_dir())
