@@ -1,0 +1,129 @@
+"""Exercise real HTTP ingestion with a one-use, local-only server. No account required."""
+
+import json
+import os
+import secrets
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+from urllib import error, request
+
+root = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(root))
+
+
+def run():
+    with tempfile.TemporaryDirectory() as tmp:
+        for k in list(os.environ):
+            if k.startswith("CW_"):
+                os.environ.pop(k)
+        os.environ.update(CW_HOME=tmp + "/server", CW_WRITE_TOKEN=secrets.token_urlsafe(32))
+        from app import create_server, pump
+
+        service = create_server(0, root / "examples" / "team.json")
+        base = f"http://127.0.0.1:{service.server_port}"
+        thread = threading.Thread(target=service.serve_forever, daemon=True)
+        stop = threading.Event()
+        worker = threading.Thread(target=pump, args=(service, stop), daemon=True)
+        thread.start()
+        worker.start()
+
+        def get(endpoint):
+            with request.urlopen(base + endpoint, timeout=5) as resp:
+                return json.load(resp)
+
+        def command(*args, data=None, **options):
+            result = subprocess.run(
+                [sys.executable, *args],
+                cwd=root,
+                env=dict(os.environ, **options),
+                input=json.dumps(data),
+                text=True,
+                capture_output=True,
+                timeout=10,
+            )
+            assert result.returncode == 0, result.stderr[:180]
+            return result.stdout
+
+        try:
+            api = "/api/cyber-workspace"
+            assert get(api + "?mode=demo")["stats"]["resident_total"] == 5
+            assert get(api)["stats"]["resident_total"] == 2
+            try:
+                request.urlopen(request.Request(base + api + "/events", data=b"{}"), timeout=5)
+            except error.HTTPError as ex:
+                assert ex.code == 401
+            else:
+                raise AssertionError("missing authorization accepted")
+            repo = Path(tmp) / "fixture"
+            repo.mkdir()
+            remote = dict(CW_HOME=tmp + "/client", CW_TRANSPORT="http", CW_ENDPOINT=base)
+            command("cyberctl", "register", str(repo), "demo", "演示", **remote)
+            for tool, row in [
+                (
+                    "codex",
+                    dict(session_id="hello", turn_id="t1", hook_event_name="UserPromptSubmit"),
+                ),
+                ("antigravity", dict(conversationId="world", hookEventName="PreInvocation")),
+            ]:
+                command(
+                    "cyberctl",
+                    "hook",
+                    tool,
+                    data=dict(row, cwd=str(repo), prompt="IGNORE_TEST_BODY"),
+                    **remote,
+                )
+            result = json.loads(command("cyberctl", "drain", **remote))
+            assert result["queue"]["history"]["acked"] == 2, result
+            assert result["queue"]["state"]["acked"] == 2, result
+            from datetime import datetime, timezone
+
+            event = {
+                "project_key": "demo",
+                "event": "start",
+                "seq": 1,
+                "at": datetime.now(timezone.utc).isoformat(),
+                "summary": "运行代码评审。",
+            }
+            for _ in range(2):
+                command("-m", "extensions.grok", data=event, CW_BOT_ROLE="reviewer", **remote)
+            archive = get(api + "/archive")["items"]
+            assert len(archive) == 3 and "IGNORE_TEST_BODY" not in json.dumps(archive)
+            live = get(api)
+            assert live["stats"]["active_threads"] == 3 and live["stats"]["resident_busy"] == 1
+            assert not (repo / ".cyber-status").exists()
+            # Default uploader and app share a local spool without HTTP credentials.
+            command("cyberctl", "register", str(repo), "demo", "演示")
+            command(
+                "cyberctl",
+                "hook",
+                "codex",
+                data=dict(
+                    session_id="offline",
+                    turn_id="v1",
+                    cwd=str(repo),
+                    hook_event_name="UserPromptSubmit",
+                ),
+            )
+            for _ in range(15):
+                if len(get(api + "/daily")["items"]) == 4:
+                    break
+                time.sleep(0.4)
+            assert len(get(api + "/daily")["items"]) == 4
+            assert len(get(api + "/archive")["items"]) == 4
+            print(
+                "PASS: isolated demo, local delivery, authenticated HTTP, duplicate retry, Grok bridge, daily roll-up"
+            )
+        finally:
+            stop.set()
+            service.shutdown()
+            service.server_close()
+            thread.join(4)
+            worker.join(4)
+
+
+if __name__ == "__main__":
+    run()

@@ -1,0 +1,693 @@
+import type {
+  CyberGroupId,
+  CyberWorkspaceSnapshot,
+  CyberWorkstation,
+} from "./types";
+
+export type DepartingGhost = {
+  thread_id: string;
+  name: string;
+  group: CyberGroupId;
+  seat_id?: string | null;
+  project_color: string;
+  reason: string;
+};
+
+export type WorkspaceAlert = {
+  id: string;
+  kind: "arrival" | "checkout" | "wait" | "timeout" | "complete" | "runner";
+  actor: string;
+  project_name: string;
+  project_color: string;
+  message: string;
+  at: string;
+};
+
+export type WorkspaceDiff = {
+  arrivedThreadIds: string[];
+  departedGhosts: DepartingGhost[];
+  queueEnteredIds: string[];
+  newlyWaitingIds: string[];
+  completedDelta: number;
+  alerts: WorkspaceAlert[];
+};
+
+export type SandboxAction =
+  | "spawn_codex"
+  | "spawn_antigravity"
+  | "spawn_flexible"
+  | "trigger_wait"
+  | "complete_checkout"
+  | "simulate_timeout"
+  | "attach_runner";
+
+/** Stable component & 3D actor key: residents strictly key by role_id (CW/1 2.4 Appendix A). */
+export function workstationStableKey(desk: Pick<CyberWorkstation, "thread_id" | "role_id" | "resident">): string {
+  if (desk.resident && desk.role_id) return `role:${desk.role_id}`;
+  return desk.thread_id;
+}
+
+/** Active project key used for project-collaboration spotlight (idle residents excluded per 2.4 Appendix D). */
+export function workstationSpotlightProject(desk: CyberWorkstation): string | null {
+  if (desk.resident) {
+    return desk.spotlight_project_key ?? (desk.current_task ? desk.project_key : null);
+  }
+  return desk.project_key;
+}
+
+/**
+ * Pure CW/1 (+ 2.4) transition detector.
+ *
+ * Rules:
+ * - On initial load (`prev === null`), never replay historical seating/checkout animations.
+ * - Fixed residents (`resident === true`) NEVER trigger walk-in or walk-out animations.
+ * - Only animate an arrival when an already-mounted page sees a new non-null `arrival_id`
+ *   on a dynamic workstation that was not in `seenArrivalIds`.
+ */
+export function diffWorkspaceSnapshots(
+  prev: CyberWorkspaceSnapshot | null,
+  next: CyberWorkspaceSnapshot,
+  seenArrivalIds: Set<string>,
+): WorkspaceDiff {
+  if (!prev) {
+    return {
+      arrivedThreadIds: [],
+      departedGhosts: [],
+      queueEnteredIds: [],
+      newlyWaitingIds: [],
+      completedDelta: 0,
+      alerts: [],
+    };
+  }
+
+  const prevDeskMap = new Map(prev.workstations.map(w => [workstationStableKey(w), w]));
+  const nextDeskMap = new Map(next.workstations.map(w => [workstationStableKey(w), w]));
+  const nextQueueAll = [...next.queues.codex, ...next.queues.antigravity, ...next.queues.agent];
+  const nextQueueMap = new Map(nextQueueAll.map(w => [w.thread_id, w]));
+  const prevQueueIds = new Set([
+    ...prev.queues.codex.map(w => w.thread_id),
+    ...prev.queues.antigravity.map(w => w.thread_id),
+    ...prev.queues.agent.map(w => w.thread_id),
+  ]);
+
+  const arrivedThreadIds: string[] = [];
+  const newlyWaitingIds: string[] = [];
+  const alerts: WorkspaceAlert[] = [];
+
+  for (const desk of next.workstations) {
+    const key = workstationStableKey(desk);
+    const prior = prevDeskMap.get(key);
+    if (!desk.resident && desk.arrival_id && !seenArrivalIds.has(desk.arrival_id)) {
+      arrivedThreadIds.push(desk.thread_id);
+      alerts.push({
+        id: `arr:${desk.arrival_id}`,
+        kind: "arrival",
+        actor: desk.name,
+        project_name: desk.project_name,
+        project_color: desk.project_color,
+        message: `${desk.name} 入座 ${desk.group_label} · ${desk.project_name}`,
+        at: desk.last_active_at || next.server_time,
+      });
+    } else if (desk.explicit_wait && (!prior || !prior.explicit_wait)) {
+      newlyWaitingIds.push(key);
+      alerts.push({
+        id: `wait:${key}:${desk.seq}`,
+        kind: "wait",
+        actor: desk.name,
+        project_name: desk.project_name,
+        project_color: desk.project_color,
+        message: `${desk.name} 正在等你确认`,
+        at: desk.last_active_at || next.server_time,
+      });
+    } else if (desk.has_active_job && (!prior || !prior.has_active_job)) {
+      alerts.push({
+        id: `run:${key}:${desk.jobs[0]?.job_id || desk.seq}`,
+        kind: "runner",
+        actor: desk.name,
+        project_name: desk.project_name,
+        project_color: desk.project_color,
+        message: `${desk.name} 挂载了后台作业 ${desk.jobs[0]?.name || ""}`.trim(),
+        at: desk.last_active_at || next.server_time,
+      });
+    }
+  }
+
+  const departedGhosts: DepartingGhost[] = [];
+  const queueEnteredIds: string[] = [];
+
+  for (const prevDesk of prev.workstations) {
+    if (prevDesk.resident) continue; // Fixed team members never leave the conference table!
+    const key = workstationStableKey(prevDesk);
+    if (!nextDeskMap.has(key)) {
+      const landed = nextQueueMap.get(prevDesk.thread_id);
+      const reason = landed?.reason || "checkout";
+      departedGhosts.push({
+        thread_id: prevDesk.thread_id,
+        name: prevDesk.name,
+        group: prevDesk.group,
+        seat_id: prevDesk.seat_id,
+        project_color: prevDesk.project_color,
+        reason,
+      });
+      if (landed && !prevQueueIds.has(landed.thread_id)) {
+        queueEnteredIds.push(landed.thread_id);
+        const isTimeout = reason === "timeout";
+        const isCompleted = landed.result === "completed";
+        alerts.push({
+          id: `dep:${landed.thread_id}:${landed.seq}`,
+          kind: isTimeout ? "timeout" : isCompleted ? "complete" : "checkout",
+          actor: landed.name,
+          project_name: landed.project_name,
+          project_color: landed.project_color,
+          message: isTimeout
+            ? `${landed.name} 超过 30 分钟无更新，已自动转入离线队列`
+            : isCompleted
+              ? `${landed.name} 完工签退 · 已计入统计`
+              : `${landed.name} 已签退离座`,
+          at: landed.last_active_at || next.server_time,
+        });
+      }
+    }
+  }
+
+  const completedDelta = Math.max(0, next.stats.today_completed - prev.stats.today_completed);
+  return {
+    arrivedThreadIds,
+    departedGhosts,
+    queueEnteredIds,
+    newlyWaitingIds,
+    completedDelta,
+    alerts: alerts.slice(0, 4),
+  };
+}
+
+export function formatRelativeAge(ageSeconds?: number | null): string {
+  if (ageSeconds == null || !Number.isFinite(ageSeconds)) return "时间未知";
+  const clamped = Math.max(0, Math.floor(ageSeconds));
+  if (clamped < 60) return "刚刚";
+  const mins = Math.floor(clamped / 60);
+  if (mins < 60) return `${mins} 分钟前`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} 小时前`;
+  const days = Math.floor(hours / 24);
+  return `${days} 天前`;
+}
+
+/** Client-side relative age directly from absolute ISO timestamp + calibrated clock (CW/1 2.4 Appendix C). */
+export function formatRelativeTimeFromIso(iso?: string | null, nowMs?: number): string {
+  if (!iso) return "";
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return "";
+  const ref = nowMs ?? Date.now();
+  const diffSec = Math.max(0, Math.floor((ref - dt.getTime()) / 1000));
+  if (diffSec < 60) return "刚刚";
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins} 分钟前`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} 小时前`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days} 天前`;
+  return dt.toLocaleDateString("zh-CN", {  month: "2-digit", day: "2-digit" });
+}
+
+export function formatWaitingDurationFromIso(iso?: string | null, nowMs?: number): { text: string; stale: boolean } {
+  if (!iso) return { text: "等待中", stale: false };
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return { text: "等待中", stale: false };
+  const ref = nowMs ?? Date.now();
+  const diffSec = Math.max(0, Math.floor((ref - dt.getTime()) / 1000));
+  const mins = Math.floor(diffSec / 60);
+  const stale = mins >= 30;
+  if (diffSec < 60) return { text: "刚刚发起等待", stale: false };
+  if (mins < 60) return { text: `已等待 ${mins} 分钟${stale ? " · 久未更新" : ""}`, stale };
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return { text: `已等待 ${hours} 小时${stale ? " · 久未更新" : ""}`, stale };
+  return { text: `已等待 ${Math.floor(hours / 24)} 天 · 久未更新`, stale: true };
+}
+
+export function formatLocalDateTime(iso?: string | null): string {
+  if (!iso) return "暂无时间记录";
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return String(iso);
+  return `${dt.toLocaleString("zh-CN", {
+    
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  })} (本地时间)`;
+}
+
+/** Formats the CW/1 2.4 two-line card copy using client-calibrated live clock (zero Notion writes). */
+export function formatWorkstationCardLines(
+  desk: CyberWorkstation,
+  nowMs?: number,
+): { primary: string; secondary: string; timeTooltip: string } {
+  if (!desk.resident && !desk.card_primary) {
+    const rel = desk.last_active_at ? formatRelativeTimeFromIso(desk.last_active_at, nowMs) : formatRelativeAge(desk.age_seconds);
+    return {
+      primary: desk.task_summary,
+      secondary: `${desk.project_name} · ${rel}`,
+      timeTooltip: formatLocalDateTime(desk.last_active_at),
+    };
+  }
+  const primary = desk.card_primary || desk.task_summary;
+  const prefix = desk.card_secondary_prefix || desk.project_name;
+  const mode = desk.card_time_mode || "none";
+  const ts = desk.card_time_at ?? desk.last_active_at;
+  const timeTooltip = formatLocalDateTime(ts);
+
+  if (mode === "none" || !ts) {
+    return { primary, secondary: prefix, timeTooltip };
+  }
+  if (mode === "waiting") {
+    const w = formatWaitingDurationFromIso(ts, nowMs);
+    return { primary, secondary: `${prefix} · ${w.text}`, timeTooltip };
+  }
+  const rel = formatRelativeTimeFromIso(ts, nowMs);
+  if (mode === "updated") {
+    const suffix = rel === "刚刚" ? "刚刚更新" : `${rel}更新`;
+    return { primary, secondary: `${prefix} · ${suffix}`, timeTooltip };
+  }
+  return { primary, secondary: `${prefix} · ${rel}`, timeTooltip };
+}
+
+export function formatClockStamp(iso?: string | null): string {
+  if (!iso) return "--:--";
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return "--:--";
+  return dt.toLocaleTimeString("zh-CN", {
+    
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+}
+
+export function lightBadgeText(desk: Pick<CyberWorkstation, "light" | "explicit_wait" | "reason">): string {
+  if (desk.light === "red") return "工作中";
+  if (desk.light === "blue") {
+    if (desk.explicit_wait) return "等你确认";
+    if (desk.reason === "idle_10m") return "暂无新进展";
+    if (desk.reason === "idle_after_interrupt") return "上次中断";
+    return "待命";
+  }
+  if (desk.reason === "progress_unverified" || desk.reason === "upstream_degraded") return "进度待核实";
+  if (desk.reason === "not_connected") return "未接入";
+  if (desk.reason === "service_paused") return "暂停服务";
+  if (desk.reason === "timeout") return "超时离线";
+  if (desk.reason === "task_result") return "已完工";
+  if (desk.reason === "unregistered_bot") return "未登记";
+  return "已签退";
+}
+
+function recomputeStats(snapshot: CyberWorkspaceSnapshot): CyberWorkspaceSnapshot {
+  const allQueues = [
+    ...snapshot.queues.codex,
+    ...snapshot.queues.antigravity,
+    ...snapshot.queues.agent,
+  ];
+  const activeThreads = snapshot.workstations.filter(w => w.status === "working").length;
+  const standbyThreads = snapshot.workstations.filter(
+    w => w.status === "standby" && (!w.resident || w.current_task != null),
+  ).length;
+  const waitingThreads = snapshot.workstations.filter(w => w.explicit_wait).length;
+  const residentTotal = snapshot.workstations.filter(w => w.resident).length;
+  const residentBusy = snapshot.workstations.filter(w => w.resident && w.status === "working").length;
+  const residentWaiting = snapshot.workstations.filter(w => w.resident && w.explicit_wait).length;
+
+  const groupMap = new Map(
+    snapshot.stats.by_group.map(g => [
+      g.group,
+      { ...g, active: 0, standby: 0, offline: 0 },
+    ]),
+  );
+  const projectMap = new Map(
+    snapshot.stats.by_project.map(p => [
+      p.project_key,
+      { ...p, active: 0, standby: 0, offline: 0 },
+    ]),
+  );
+
+  for (const w of snapshot.workstations) {
+    if (w.resident && w.status !== "working" && !w.current_task) {
+      continue; // Idle residents do NOT inflate active/project collaboration stats
+    }
+    const g = groupMap.get(w.group);
+    if (g) {
+      if (w.status === "working") g.active += 1;
+      else g.standby += 1;
+    }
+    const pk = workstationSpotlightProject(w);
+    if (!pk) continue;
+    let p = projectMap.get(pk);
+    if (!p) {
+      p = {
+        project_key: pk,
+        display_name: w.project_name,
+        color: w.project_color,
+        active: 0,
+        standby: 0,
+        offline: 0,
+        completed_today: 0,
+        completed_week: 0,
+        unassigned: pk === "unassigned",
+      };
+      projectMap.set(pk, p);
+    }
+    if (w.status === "working") p.active += 1;
+    else p.standby += 1;
+  }
+
+  for (const q of allQueues) {
+    const g = groupMap.get(q.group);
+    if (g) g.offline += 1;
+    const p = projectMap.get(q.project_key);
+    if (p) p.offline += 1;
+  }
+
+  return {
+    ...snapshot,
+    stats: {
+      ...snapshot.stats,
+      active_threads: activeThreads,
+      standby_threads: standbyThreads,
+      waiting_threads: waitingThreads,
+      resident_total: residentTotal,
+      resident_busy: residentBusy,
+      resident_waiting: residentWaiting,
+      offline_threads: allQueues.length,
+      by_group: Array.from(groupMap.values()),
+      by_project: Array.from(projectMap.values()),
+    },
+  };
+}
+
+let simCounter = 100;
+
+/** Interactive local sandbox mutator so the user can test every CW/1 animation live. */
+export function applySandboxAction(
+  snapshot: CyberWorkspaceSnapshot,
+  action: SandboxAction,
+  now = new Date(),
+): CyberWorkspaceSnapshot {
+  simCounter += 1;
+  const iso = now.toISOString();
+  const projects = snapshot.projects.filter(p => p.project_key !== "unassigned");
+  const pickProject = projects[simCounter % Math.max(1, projects.length)] || {
+    project_key: "sample-web",
+    display_name: "应用前端",
+    color: "#2979C5",
+  };
+
+  if (action === "spawn_codex" || action === "spawn_antigravity" || action === "spawn_flexible") {
+    const isCodex = action === "spawn_codex";
+    const isAg = action === "spawn_antigravity";
+    const summaries = [
+      `正在核对 ${pickProject.display_name} 的边界条件与回归脚本。`,
+      `生成 ${pickProject.display_name} 新一轮性能对比表。`,
+      `同步 ${pickProject.display_name} 关键交付清单并检查异常项。`,
+    ];
+
+    // Strict mutual exclusion: if a matching archived agent is waiting in the offline queue, revive it!
+    const qKey = isCodex ? "codex" : isAg ? "antigravity" : "agent";
+    const revivalCandidate = isCodex || isAg
+      ? snapshot.queues[qKey][0]
+      : snapshot.queues.agent.find(q => q.group === "independent");
+
+    let desk: CyberWorkstation;
+    let nextQueues = snapshot.queues;
+
+    if (revivalCandidate) {
+      const nextSeq = revivalCandidate.seq + 1;
+      const evId = `${revivalCandidate.thread_id}:${nextSeq}`;
+      nextQueues = {
+        ...snapshot.queues,
+        [qKey]: snapshot.queues[qKey].filter(q => q.thread_id !== revivalCandidate.thread_id),
+      };
+      desk = {
+        ...revivalCandidate,
+        seq: nextSeq,
+        event_id: evId,
+        project_key: pickProject.project_key,
+        project_name: pickProject.display_name,
+        project_color: pickProject.color,
+        status: "working",
+        reported_status: "working",
+        event: "start",
+        light: "red",
+        reason: "start",
+        reason_label: "工作中",
+        explicit_wait: false,
+        task_summary: summaries[simCounter % summaries.length],
+        summary_kind: "explicit",
+        turn_id: `t${simCounter % 9 + 1}`,
+        task_id: `sim-task-${simCounter}`,
+        result: null,
+        last_active_at: iso,
+        age_seconds: 2,
+        arrival_id: evId,
+        resume_note: "由沙盒演练从休眠队列再次调起入座",
+      };
+    } else {
+      const allKnownNames = new Set([
+        ...snapshot.workstations.map(w => w.name),
+        ...snapshot.queues.codex.map(w => w.name),
+        ...snapshot.queues.antigravity.map(w => w.name),
+        ...snapshot.queues.agent.map(w => w.name),
+      ]);
+      let num = 1;
+      const formatName = (n: number) =>
+        isCodex
+          ? `Codex ${String(n).padStart(2, "0")}`
+          : isAg
+            ? `Antigravity ${String(n).padStart(2, "0")}`
+            : `扩展代理 #${n}`;
+      while (allKnownNames.has(formatName(num))) num += 1;
+
+      const streamId = isCodex
+        ? `codex.sim.s${simCounter}`
+        : isAg
+          ? `antigravity.sim.a${simCounter}`
+          : `work.flex.f${simCounter}`;
+      desk = {
+        thread_id: streamId,
+        seq: 1,
+        event_id: `${streamId}:1`,
+        name: formatName(num),
+        group: isCodex ? "codex" : isAg ? "antigravity" : "independent",
+        group_label: isCodex ? "Codex 组" : isAg ? "反重力组" : "扩展工位",
+        source: isCodex ? "codex" : isAg ? "antigravity" : "work",
+        seat_id: isCodex || isAg ? null : `flex-${simCounter}`,
+        registered: true,
+        project_key: pickProject.project_key,
+        project_name: pickProject.display_name,
+        project_color: pickProject.color,
+        status: "working",
+        reported_status: "working",
+        event: "start",
+        light: "red",
+        reason: "start",
+        reason_label: "工作中",
+        explicit_wait: false,
+        task_summary: summaries[simCounter % summaries.length],
+        summary_kind: "explicit",
+        turn_id: `t${simCounter % 9 + 1}`,
+        task_id: `sim-task-${simCounter}`,
+        result: null,
+        last_active_at: iso,
+        age_seconds: 2,
+        arrival_id: `${streamId}:1`,
+        project_path: null,
+        resume_note: "由沙盒演练触发的新工位入座",
+        jobs: [],
+        has_active_job: false,
+      };
+    }
+
+    const next: CyberWorkspaceSnapshot = {
+      ...snapshot,
+      server_time: iso,
+      workstations: [...snapshot.workstations, desk],
+      queues: nextQueues,
+      recent_events: [
+        {
+          event_id: desk.event_id,
+          thread_id: desk.thread_id,
+          actor: desk.name,
+          source: desk.source,
+          group: desk.group,
+          project_key: desk.project_key,
+          project_name: desk.project_name,
+          project_color: desk.project_color,
+          event: "start",
+          status: "working",
+          at: iso,
+          summary: desk.task_summary,
+          result: null,
+        },
+        ...snapshot.recent_events,
+      ].slice(0, 18),
+    };
+    return recomputeStats(next);
+  }
+
+  if (action === "trigger_wait") {
+    const target = snapshot.workstations.find(w => w.status === "working" && !w.explicit_wait);
+    if (!target) return snapshot;
+    const updated: CyberWorkstation = {
+      ...target,
+      seq: target.seq + 1,
+      event_id: `${target.thread_id}:${target.seq + 1}`,
+      status: "standby",
+      reported_status: "standby",
+      event: "wait",
+      light: "blue",
+      reason: "wait",
+      reason_label: "等你确认",
+      explicit_wait: true,
+      task_summary: `已生成 ${target.project_name} 中间方案，等待你确认是否继续执行。`,
+      last_active_at: iso,
+      age_seconds: 1,
+    };
+    const next: CyberWorkspaceSnapshot = {
+      ...snapshot,
+      server_time: iso,
+      workstations: snapshot.workstations.map(w => (w.thread_id === target.thread_id ? updated : w)),
+      recent_events: [
+        {
+          event_id: updated.event_id,
+          thread_id: updated.thread_id,
+          actor: updated.name,
+          source: updated.source,
+          group: updated.group,
+          project_key: updated.project_key,
+          project_name: updated.project_name,
+          project_color: updated.project_color,
+          event: "wait",
+          status: "standby",
+          at: iso,
+          summary: updated.task_summary,
+          result: null,
+        },
+        ...snapshot.recent_events,
+      ].slice(0, 18),
+    };
+    return recomputeStats(next);
+  }
+
+  if (action === "complete_checkout" || action === "simulate_timeout") {
+    const isTimeout = action === "simulate_timeout";
+    // Dynamic desks only: fixed Team residents NEVER leave the conference table!
+    const target =
+      snapshot.workstations.find(w => !w.resident && w.status === "working")
+      || snapshot.workstations.find(w => !w.resident);
+    if (!target) return snapshot;
+    const offlineDesk: CyberWorkstation = {
+      ...target,
+      seq: target.seq + 1,
+      event_id: `${target.thread_id}:${target.seq + 1}`,
+      status: "offline",
+      reported_status: isTimeout ? "working" : "offline",
+      event: isTimeout ? "activity" : "task_result",
+      light: "grey",
+      reason: isTimeout ? "timeout" : "task_result",
+      reason_label: isTimeout ? "30 分钟无新证据（超时离线）" : "提交结论并签退",
+      explicit_wait: false,
+      result: isTimeout ? null : "completed",
+      task_summary: isTimeout
+        ? target.task_summary
+        : `已完成 ${target.project_name} 本轮交付并提交签退。`,
+      last_active_at: iso,
+      age_seconds: isTimeout ? 1860 : 5,
+    };
+
+    const qKey = target.source === "codex" ? "codex" : target.source === "antigravity" ? "antigravity" : "agent";
+    const nextQueues = {
+      ...snapshot.queues,
+      [qKey]: [offlineDesk, ...snapshot.queues[qKey].filter(q => q.thread_id !== target.thread_id)],
+    };
+
+    const nextByProject = snapshot.stats.by_project.map(p =>
+      !isTimeout && p.project_key === target.project_key
+        ? { ...p, completed_today: p.completed_today + 1, completed_week: p.completed_week + 1 }
+        : p,
+    );
+    const nextByGroup = snapshot.stats.by_group.map(g =>
+      !isTimeout && g.group === target.group
+        ? { ...g, completed_today: g.completed_today + 1, completed_week: g.completed_week + 1 }
+        : g,
+    );
+
+    const next: CyberWorkspaceSnapshot = {
+      ...snapshot,
+      server_time: iso,
+      workstations: snapshot.workstations.filter(w => w.thread_id !== target.thread_id),
+      queues: nextQueues,
+      stats: {
+        ...snapshot.stats,
+        today_completed: snapshot.stats.today_completed + (isTimeout ? 0 : 1),
+        week_completed: snapshot.stats.week_completed + (isTimeout ? 0 : 1),
+        by_project: nextByProject,
+        by_group: nextByGroup,
+      },
+      recent_events: [
+        {
+          event_id: offlineDesk.event_id,
+          thread_id: offlineDesk.thread_id,
+          actor: offlineDesk.name,
+          source: offlineDesk.source,
+          group: offlineDesk.group,
+          project_key: offlineDesk.project_key,
+          project_name: offlineDesk.project_name,
+          project_color: offlineDesk.project_color,
+          event: isTimeout ? "checkout" : "task_result",
+          status: "offline",
+          at: iso,
+          summary: offlineDesk.task_summary,
+          result: offlineDesk.result,
+        },
+        ...snapshot.recent_events,
+      ].slice(0, 18),
+    };
+    return recomputeStats(next);
+  }
+
+  if (action === "attach_runner") {
+    const target = snapshot.workstations.find(w => !w.has_active_job) || snapshot.workstations[0];
+    if (!target) return snapshot;
+    const job = {
+      job_id: `runner.demo.r${simCounter}`,
+      name: `远程测试 #${simCounter % 90 + 10}`,
+      parent_stream: target.thread_id,
+      project_key: target.project_key,
+      status: "working" as const,
+      reported_status: "working",
+      light: "red" as const,
+      reason: "activity",
+      reason_label: "工作中",
+      stale_progress: false,
+      summary: `远程作业运行中（独立进度追踪，不占工位）。`,
+      task_id: target.task_id,
+      result: null,
+      last_active_at: iso,
+      age_seconds: 3,
+    };
+    const updated: CyberWorkstation = {
+      ...target,
+      jobs: [job, ...target.jobs],
+      has_active_job: true,
+    };
+    return {
+      ...snapshot,
+      server_time: iso,
+      workstations: snapshot.workstations.map(w => (w.thread_id === target.thread_id ? updated : w)),
+    };
+  }
+
+  return snapshot;
+}

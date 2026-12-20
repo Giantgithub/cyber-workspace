@@ -1,0 +1,170 @@
+{
+  "state": {
+    "v": {
+      "type": "number"
+    },
+    "stream_id": {
+      "type": "title"
+    },
+    "seq": {
+      "type": "number"
+    },
+    "event_id": {
+      "type": "rich_text"
+    },
+    "source": {
+      "type": "select",
+      "options": [
+        "codex",
+        "antigravity",
+        "agent",
+        "team",
+        "dot",
+        "work",
+        "runner"
+      ]
+    },
+    "actor": {
+      "type": "rich_text"
+    },
+    "project_key": {
+      "type": "rich_text"
+    },
+    "event": {
+      "type": "select",
+      "options": [
+        "start",
+        "activity",
+        "pulse",
+        "wait",
+        "turn_end",
+        "interrupt",
+        "checkout",
+        "task_result"
+      ]
+    },
+    "status": {
+      "type": "select",
+      "options": [
+        "working",
+        "standby",
+        "offline"
+      ]
+    },
+    "at": {
+      "type": "date"
+    },
+    "summary": {
+      "type": "rich_text"
+    },
+    "summary_kind": {
+      "type": "select",
+      "options": [
+        "explicit",
+        "rule",
+        "fallback"
+      ]
+    },
+    "turn_id": {
+      "type": "rich_text"
+    },
+    "task_id": {
+      "type": "rich_text"
+    },
+    "result": {
+      "type": "select",
+      "options": [
+        "completed",
+        "failed",
+        "cancelled"
+      ]
+    },
+    "parent_stream": {
+      "type": "rich_text"
+    }
+  },
+  "history": {
+    "v": {
+      "type": "number"
+    },
+    "stream_id": {
+      "type": "rich_text"
+    },
+    "seq": {
+      "type": "number"
+    },
+    "event_id": {
+      "type": "title"
+    },
+    "source": {
+      "type": "select",
+      "options": [
+        "codex",
+        "antigravity",
+        "agent",
+        "team",
+        "dot",
+        "work",
+        "runner"
+      ]
+    },
+    "actor": {
+      "type": "rich_text"
+    },
+    "project_key": {
+      "type": "rich_text"
+    },
+    "event": {
+      "type": "select",
+      "options": [
+        "start",
+        "activity",
+        "pulse",
+        "wait",
+        "turn_end",
+        "interrupt",
+        "checkout",
+        "task_result"
+      ]
+    },
+    "status": {
+      "type": "select",
+      "options": [
+        "working",
+        "standby",
+        "offline"
+      ]
+    },
+    "at": {
+      "type": "date"
+    },
+    "summary": {
+      "type": "rich_text"
+    },
+    "summary_kind": {
+      "type": "select",
+      "options": [
+        "explicit",
+        "rule",
+        "fallback"
+      ]
+    },
+    "turn_id": {
+      "type": "rich_text"
+    },
+    "task_id": {
+      "type": "rich_text"
+    },
+    "result": {
+      "type": "select",
+      "options": [
+        "completed",
+        "failed",
+        "cancelled"
+      ]
+    },
+    "parent_stream": {
+      "type": "rich_text"
+    }
+  }
+}

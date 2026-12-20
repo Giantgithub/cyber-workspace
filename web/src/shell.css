@@ -1,0 +1,23 @@
+:root{
+  color-scheme:light;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color:#182d42;background:#edf2f7;
+  --ink:#162f44;--navy:#17374f;--muted:#576e84;--accent:#0c7198;--accent-2:#007f73;
+  --line:#c6d4df;--line-soft:#dce5ec;--panel:#fff;--panel-2:#f4f8fb;--amber:#b56219;
+  --font-mono:ui-monospace,SFMono-Regular,Consolas,monospace;--ui-radius:14px;
+}
+*{box-sizing:border-box}
+body{margin:0}
+#root{max-width:2060px;padding:clamp(12px,2.1vw,36px);margin:auto}
+button,input,select,textarea {font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:transparent}
+button:disabled{cursor:default}
+button:focus-visible{outline:3px solid #2a8bc7;outline-offset:2px}
+h1,h2,h3,h4,p,ul,dl,dd {margin:0}
+.eyebrow {font:600 11px/1.5 var(--font-mono);letter-spacing:.12em;color:var(--muted)}
+.pixel-card{background:var(--panel);border:1px solid var(--line);border-radius:var(--ui-radius);box-shadow:0 3px 12px #12354608}
+.muted {color:var(--muted)}
+.primary-button,.secondary-button{border:1px solid var(--line);padding:10px 14px;border-radius:10px;display:inline-flex;align-items:center;gap:6px}
+.primary-button{background:var(--navy);color:white}
+.spin{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}

@@ -1,0 +1,1734 @@
+#!/usr/bin/env python3
+"""CW/1 · local hook bridge and single-writer outbox for macOS. Python 3.9+."""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import fcntl
+import hashlib
+import http.client
+import json
+import os
+import plistlib
+import random
+import re
+import secrets
+import selectors
+import shlex
+import sqlite3
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib import error, parse, request
+from uuid import UUID
+
+HERE = Path(__file__).resolve().parent
+# A fresh installation never reads the service data or credentials of another copy.
+sys.path.insert(0, str(HERE))
+from cw.settings import DATA as HOME
+
+DATA = HOME / "client"
+CODEX = os.environ.get("CW_CODEX_CLI") or "codex"
+DS = {k: os.environ.get("CW_" + k.upper() + "_DATA_SOURCE_ID", "") for k in ("state", "history")}
+VERSION = os.environ.get("CW_NOTION_VERSION", "2026-12-01")
+LABEL = "org.cyberworkspace.collector"
+SOURCES = {"codex": "Codex", "antigravity": "Antigravity"}
+STATUS = {
+    "start": "working",
+    "activity": "working",
+    "pulse": "working",
+    "wait": "standby",
+    "turn_end": "standby",
+    "interrupt": "offline",
+    "checkout": "offline",
+    "task_result": "offline",
+}
+HOOKS = dict(
+    codex="SessionStart UserPromptSubmit PostToolUse PermissionRequest Stop Interrupt SessionEnd".split(),
+    antigravity="SessionStart PreInvocation PostToolUse Stop".split(),
+)
+SELECTS = dict(
+    source="codex antigravity agent team dot work runner".split(),
+    event=list(STATUS),
+    status=["working", "standby", "offline"],
+    result=["completed", "failed", "cancelled"],
+    summary_kind=["explicit", "rule", "fallback"],
+)
+FIELDS = "v stream_id seq event_id source actor project_key event status at summary summary_kind turn_id task_id result parent_stream".split()
+os.umask(0o077)
+
+
+class Problem(Exception):
+    def __init__(self, code, delay=0):
+        super().__init__(code)
+        self.code, self.delay = code, delay
+
+
+def dump(x):
+    return json.dumps(x, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+
+
+def ident(s):
+    if not isinstance(s, str) or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,96}", s):
+        raise Problem("invalid_identifier")
+    return s
+
+
+def sha(*parts):
+    return hashlib.sha256(dump(parts).encode()).hexdigest()
+
+
+def stamp(t):
+    return datetime.fromtimestamp(t, timezone.utc).astimezone().isoformat(timespec="milliseconds")
+
+
+def validate_folder(p):
+    if p.is_symlink() or not p.is_dir() or p.stat().st_uid != os.getuid():
+        raise Problem("unsafe_directory")
+
+
+def restricted(p):
+    if p.is_symlink() or (
+        p.exists() and (not p.is_file() or p.stat().st_uid != os.getuid() or p.stat().st_nlink != 1)
+    ):
+        raise Problem("unsafe_file")
+    return p
+
+
+def atomic(path, content):
+    restricted(path)
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".cw-", delete=False) as f:
+        f.write(content.encode() if isinstance(content, str) else content)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(f.name, path)
+
+
+def exclusive(path, data):
+    with open(path, "xb") as f:
+        f.write(data if isinstance(data, bytes) else data.encode())
+
+
+def setup():
+    DATA.mkdir(parents=True, exist_ok=True, mode=0o700)
+    validate_folder(DATA)
+    if DATA.stat().st_mode & 0o077:
+        raise Problem("require_0700")
+    db = sqlite3.connect(
+        restricted(DATA / "outbox.sqlite"),
+        timeout=0.65 if sys.argv[1:2] == ["hook"] else 12,
+        isolation_level=None,
+    )
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("PRAGMA synchronous=FULL")
+    db.executescript("""
+    CREATE TABLE IF NOT EXISTS projects(root TEXT PRIMARY KEY,pkey TEXT,caption TEXT);
+    CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY,v TEXT);
+    CREATE TABLE IF NOT EXISTS desks(binding TEXT PRIMARY KEY,stream TEXT UNIQUE,
+        root TEXT,src TEXT,seq INTEGER DEFAULT 0,turn TEXT,phase TEXT,segment INTEGER DEFAULT 0,
+        last_ev TEXT,last_at REAL DEFAULT 0,closed INTEGER DEFAULT 0,md_dirty INTEGER DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS seen(stream TEXT,k TEXT,seq INTEGER,PRIMARY KEY(stream,k));
+    CREATE TABLE IF NOT EXISTS events(eid TEXT PRIMARY KEY,stream TEXT,seq INTEGER,payload TEXT,
+        created REAL,UNIQUE(stream,seq));
+    CREATE TABLE IF NOT EXISTS deliveries(eid TEXT,target TEXT,state TEXT,tries INTEGER DEFAULT 0,
+        due REAL DEFAULT 0,err TEXT,page TEXT,updated REAL,PRIMARY KEY(eid,target));
+    CREATE INDEX IF NOT EXISTS due_index ON deliveries(state,due);
+    CREATE TABLE IF NOT EXISTS assignments(task TEXT,pkey TEXT,stream TEXT,turn TEXT,
+        final_id TEXT,PRIMARY KEY(pkey,task));
+    CREATE TABLE IF NOT EXISTS handles(digest TEXT PRIMARY KEY,stream TEXT,turn TEXT,expires REAL);
+    CREATE TABLE IF NOT EXISTS snapshots(stream TEXT,day TEXT,path TEXT,seq INTEGER,hash TEXT,
+        PRIMARY KEY(stream,day));
+    """)
+    if not val(db, "device"):
+        db.execute("INSERT OR IGNORE INTO kv VALUES('device',?)", ("m" + secrets.token_hex(4),))
+    return db
+
+
+def val(db, k):
+    r = db.execute("SELECT v FROM kv WHERE k=?", (k,)).fetchone()
+    return r[0] if r else None
+
+
+def put(db, k, v):
+    db.execute("INSERT OR REPLACE INTO kv VALUES(?,?)", (k, v))
+
+
+@contextlib.contextmanager
+def transaction(db):
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+
+
+def auto_project(p=None):
+    # Never derive a cloud-visible name from a local path. Never place a file at
+    # the home directory, a system root or a credential/configuration directory.
+    temporary = {"root": str(DATA), "pkey": "temporary", "caption": "临时工位"}
+    home = Path.home()
+    broad = (
+        home,
+        home / "Documents",
+        home / "Desktop",
+        home / "Downloads",
+        Path("/"),
+        Path("/private/tmp"),
+        Path("/tmp"),
+        Path("/Volumes"),
+    )
+    if p is None or p in broad or p.is_relative_to(home / "Library") or p.is_relative_to(DATA):
+        return temporary
+    if any(s.startswith(".") for s in p.parts[1:]):
+        return temporary
+    try:
+        if not p.is_dir():
+            return temporary
+        root = p
+        for candidate in (p, *p.parents):
+            if candidate in broad:
+                break
+            if (candidate / ".git").exists():
+                root = candidate
+                break
+        else:
+            root = p
+        if root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o022:
+            return temporary
+        return {"root": str(root), "pkey": "unassigned", "caption": "未归类项目"}
+    except OSError:
+        return temporary
+
+
+def project(db, cwd, *, auto=False):
+    if not cwd or not Path(cwd).is_absolute():
+        if auto:
+            return auto_project()
+        raise Problem("unregistered")
+    try:
+        p = Path(cwd).resolve(strict=True)
+    except (FileNotFoundError, PermissionError, OSError):
+        if auto:
+            return auto_project()
+        raise Problem("unregistered")
+    for row in db.execute("SELECT * FROM projects ORDER BY length(root) DESC"):
+        if p.is_relative_to(row["root"]):
+            return dict(row)
+    if auto:
+        return auto_project(p)
+    raise Problem("unregistered")
+
+
+def resolve_workspace(db, src, cwd=None, workspace_paths=None):
+    # Central workspace resolver shared by map_hook, issue_handle and submit.
+    # Preserves Codex behaviour while supporting Antigravity cwd + workspacePaths rules.
+    if src == "codex":
+        return project(db, cwd, auto=True)
+    if isinstance(cwd, str) and cwd.strip():
+        return project(db, cwd.strip(), auto=True)
+    if not isinstance(workspace_paths, list) or not workspace_paths:
+        return auto_project()
+    resolved = []
+    for item in workspace_paths:
+        if not isinstance(item, str) or not item.strip():
+            return auto_project()
+        raw = Path(item.strip())
+        if not raw.is_absolute():
+            return auto_project()
+        try:
+            rp = raw.resolve(strict=True)
+            if not rp.is_dir():
+                return auto_project()
+        except (OSError, RuntimeError):
+            return auto_project()
+        if rp not in resolved:
+            resolved.append(rp)
+    if not resolved:
+        return auto_project()
+    if len(resolved) == 1:
+        return project(db, str(resolved[0]), auto=True)
+    # Multi-root mounts only merge when every root resolves to the same explicitly registered root.
+    matched = None
+    for rp in resolved:
+        try:
+            row = project(db, str(rp), auto=False)
+        except Problem:
+            return auto_project()
+        if matched is None:
+            matched = row
+        elif row["root"] != matched["root"] or row["pkey"] != matched["pkey"]:
+            return auto_project()
+    return matched if matched is not None else auto_project()
+
+
+def desk_binding(src, proj, sid):
+    if src == "antigravity" and proj["pkey"] == "unassigned":
+        return sha(src, proj["pkey"], sid, proj["root"])
+    return sha(src, proj["pkey"], sid)
+
+
+def register(db, path, key, caption):
+    p = Path(path).resolve(strict=True)
+    validate_folder(p)
+    if p in (Path("/"), Path.home()) or not re.fullmatch(r"[\w -]{1,30}", caption):
+        raise Problem("invalid_root_or_name")
+    with transaction(db):
+        old = db.execute("SELECT * FROM projects WHERE root=?", (str(p),)).fetchone()
+        if old and (old["pkey"], old["caption"]) != (key, caption):
+            raise Problem("already_registered")
+        db.execute("INSERT OR IGNORE INTO projects VALUES(?,?,?)", (str(p), ident(key), caption))
+    return dict(project_key=key, registered=True)
+
+
+def describe_safe(s):
+    if not isinstance(s, str) or not 1 <= len(s.strip()) <= 80:
+        return None
+    if re.search(
+        r"[/\\@`<>{}\x00-\x1f\x7f\u2028\u2029\u202a-\u202e]|(?:password|passphrase|secret|token|bearer|api.?key|ssh-|ntn_|sk-|密码|口令|密钥|令牌|私钥|凭据)|[a-zA-Z0-9_+-]{24,}|\d{8,}",
+        s,
+        re.I,
+    ):
+        return None
+    return s.strip()
+
+
+def snapshot(db, stream):
+    # Serialise replacement with producers to avoid a delayed old snapshot winning.
+    with transaction(db):
+        desk = db.execute("SELECT * FROM desks WHERE stream=? AND md_dirty=1", (stream,)).fetchone()
+        if not desk:
+            return
+        e = json.loads(desk["last_ev"])
+        day = e["at"][:10]
+        content = (
+            "---\n"
+            + "\n".join(k + ": " + dump(e[k]) for k in FIELDS)
+            + "\n---\n\n"
+            + e["summary"]
+            + "\n"
+        )
+
+        def save(root, slot):
+            if root.resolve() != root:
+                raise Problem("unsafe_root")
+            validate_folder(root)
+            folder = root / ".cyber-status"
+            folder.mkdir(mode=0o700, exist_ok=True)
+            validate_folder(folder)
+            ignore = folder / ".gitignore"
+            if not ignore.exists() and not ignore.is_symlink():
+                try:
+                    exclusive(ignore, "*\n")
+                except FileExistsError:
+                    pass
+            p = restricted(folder / (day + "_" + stream + ".md"))
+            if p.exists():
+                prev = db.execute(
+                    "SELECT hash FROM snapshots WHERE stream=? AND day=?", (slot, day)
+                ).fetchone()
+                if not prev or p.stat().st_size > 8192 or sha(p.read_text()) != prev[0]:
+                    raise Problem("snapshot_conflict")
+            atomic(p, content)
+            db.execute(
+                "INSERT OR REPLACE INTO snapshots VALUES(?,?,?,?,?)",
+                (slot, day, str(p), e["seq"], sha(content)),
+            )
+
+        root = Path(desk["root"]) if os.environ.get("CW_PROJECT_MD", "0") == "1" else DATA
+        try:
+            save(root, stream)
+            put(db, "mirror:" + stream, "0")
+        except OSError as err:
+            if root == DATA or err.errno not in (1, 2, 13, 30):
+                raise
+            save(DATA, "mirror:" + stream)
+            put(db, "mirror:" + stream, "1")
+        db.execute("UPDATE desks SET md_dirty=0 WHERE stream=?", (stream,))
+
+
+def store_event(db, d, proj, event, summary, kind, now, task=None, result=None, native=None):
+    stream = d["stream"]
+    seq = d["seq"] + 1
+    eid = f"{stream}:{seq}"
+    obj = dict(
+        v=1,
+        stream_id=stream,
+        seq=seq,
+        event_id=eid,
+        source=d["src"],
+        actor=SOURCES[d["src"]] + " " + stream[-6:],
+        project_key=proj["pkey"],
+        event=event,
+        status=STATUS[event],
+        at=stamp(now),
+        summary=summary,
+        summary_kind=kind,
+        turn_id=d["turn"],
+        task_id=task,
+        result=result,
+        parent_stream=None,
+    )
+    raw = dump(obj)
+    db.execute("INSERT INTO events VALUES(?,?,?,?,?)", (eid, stream, seq, raw, now))
+    # An older pending state may be superseded. Never coalesce history.
+    db.execute(
+        """UPDATE deliveries SET state='superseded',updated=? WHERE target='state'
+        AND state IN ('pending','paused') AND eid IN (SELECT eid FROM events WHERE stream=?)""",
+        (now, stream),
+    )
+    for dest in ["state"] if event == "pulse" else ["history", "state"]:
+        db.execute(
+            "INSERT INTO deliveries(eid,target,state,updated) VALUES(?,?,'pending',?)",
+            (eid, dest, now),
+        )
+    if native:
+        db.execute("INSERT OR IGNORE INTO seen VALUES(?,?,?)", (stream, native, seq))
+    db.execute(
+        """UPDATE desks SET seq=?,turn=?,phase=?,segment=?,last_ev=?,last_at=?,closed=?,md_dirty=1
+                  WHERE stream=?""",
+        (
+            seq,
+            d["turn"],
+            STATUS[event],
+            d["segment"],
+            raw,
+            now,
+            int(STATUS[event] == "offline"),
+            stream,
+        ),
+    )
+    return obj
+
+
+def after_commit(db, e):
+    if not e:
+        return
+    try:
+        atomic(DATA / "notify", e["event_id"])
+    except OSError:
+        pass
+    try:
+        snapshot(db, e["stream_id"])
+    except (Problem, sqlite3.Error, OSError, UnicodeError):
+        pass
+
+
+def ingest(db, src, p, now=None):
+    now = time.time() if now is None else now
+    extra = []
+    with transaction(db):
+        event = map_hook(db, src, p, now, extra=extra)
+    for ev in extra:
+        after_commit(db, ev)
+    after_commit(db, event)
+    return event
+
+
+def map_hook(db, src, p, now, extra=None):
+    cx = src == "codex"
+    ev = p.get("hook_event_name" if cx else "hookEventName")
+    if ev not in HOOKS[src]:
+        return
+    sid = ident(p.get("session_id" if cx else "conversationId"))
+    if (cx and (p.get("agent_id") or p.get("agent_type") == "subagent")) or (
+        not cx and (p.get("rootConversationId") or sid) != sid
+    ):
+        return
+    proj = resolve_workspace(db, src, p.get("cwd"), None if cx else p.get("workspacePaths"))
+    if proj["pkey"] in ("unassigned", "temporary") and os.environ.get("CW_DISCOVER", "0") != "1":
+        raise Problem("unregistered")
+    bind = desk_binding(src, proj, sid)
+    db.execute(
+        "INSERT OR IGNORE INTO desks(binding,stream,root,src) VALUES(?,?,?,?)",
+        (bind, src + "." + val(db, "device") + "." + secrets.token_hex(8), proj["root"], src),
+    )
+    d = dict(db.execute("SELECT * FROM desks WHERE binding=?", (bind,)).fetchone())
+    if d["root"] != proj["root"]:
+        raise Problem("binding_mismatch")
+    if cx:
+        put(db, "native:" + bind, dump([ev, stamp(now)]))
+    if ev == "SessionStart":
+        return
+    prev = json.loads(d["last_ev"] or "{}")
+    newturn = False
+    native = None
+    tool_name = None
+    if cx:
+        if ev != "SessionEnd":
+            turn = "t" + sha(ident(p.get("turn_id")))[:18]
+            if ev == "UserPromptSubmit":
+                put(db, "submit:" + bind, str(now))
+                if db.execute(
+                    "SELECT 1 FROM seen WHERE stream=? AND k=?", (d["stream"], "start:" + turn)
+                ).fetchone():
+                    return
+                newturn = True
+                d["turn"] = turn
+            elif d["turn"] != turn:
+                # A previously open conversation can miss its initial callback.
+                # Recover only on real work, never on a stale Stop or seen turn.
+                if ev != "PostToolUse":
+                    return
+                if db.execute(
+                    "SELECT 1 FROM seen WHERE stream=? AND k=?", (d["stream"], "start:" + turn)
+                ).fetchone():
+                    return
+                if prev and not str(d["turn"]).startswith("manual-"):
+                    try:
+                        uid = UUID(p["turn_id"])
+                        if (uid.int >> 76) & 15 != 7 or (uid.int >> 80) / 1000 < d["last_at"]:
+                            return
+                    except (TypeError, ValueError):
+                        return
+                newturn = True
+                d["turn"] = turn
+    else:
+        if ev == "PreInvocation":
+            if (
+                d["phase"] != "working"
+                or d["closed"]
+                or prev.get("summary") == "后台步骤仍在运行。"
+            ):
+                d["segment"] += 1
+                d["turn"] = "t" + str(d["segment"])
+                newturn = True
+            elif type(p.get("invocationNum")) is int and type(p.get("initialNumSteps")) is int:
+                native = sha(d["turn"], ev, p["invocationNum"], p["initialNumSteps"])
+                if db.execute(
+                    "SELECT 1 FROM seen WHERE stream=? AND k=?", (d["stream"], native)
+                ).fetchone():
+                    return
+        elif ev == "PostToolUse":
+            tc = p.get("toolCall") if isinstance(p.get("toolCall"), dict) else {}
+            call_id = tc.get("id")
+            tool_name = tc.get("name")
+            if not prev:
+                # Recover an already-running Antigravity session on its first real tool completion.
+                d["segment"] += 1
+                d["turn"] = "t" + str(d["segment"])
+                newturn = True
+                if isinstance(call_id, str) and call_id:
+                    native = sha(d["turn"], ev, call_id)
+                elif type(p.get("stepIdx")) is int:
+                    native = sha(d["turn"], ev, "step", p["stepIdx"])
+            else:
+                if d["closed"] or d["phase"] == "standby":
+                    return
+                if isinstance(call_id, str) and call_id:
+                    native = sha(d["turn"], ev, call_id)
+                elif type(p.get("stepIdx")) is int:
+                    native = sha(d["turn"], ev, "step", p["stepIdx"])
+                if (
+                    native
+                    and db.execute(
+                        "SELECT 1 FROM seen WHERE stream=? AND k=?", (d["stream"], native)
+                    ).fetchone()
+                ):
+                    return
+    if not newturn and (not prev or d["closed"]):
+        return
+    kind = "rule"
+    event, summary = None, None
+    if newturn:
+        if not cx:
+            skey = "session_bind:" + sha(src, sid)
+            old_bind = val(db, skey)
+            if old_bind and old_bind != bind:
+                old_row = db.execute("SELECT * FROM desks WHERE binding=?", (old_bind,)).fetchone()
+                if old_row and old_row["seq"] and not old_row["closed"]:
+                    old_d = dict(old_row)
+                    old_ev = json.loads(old_d["last_ev"])
+                    old_proj = {"root": old_d["root"], "pkey": old_ev["project_key"], "caption": ""}
+                    closed = store_event(
+                        db, old_d, old_proj, "checkout", "工作区已切换，旧工位已离座。", "rule", now
+                    )
+                    if extra is not None:
+                        extra.append(closed)
+            put(db, skey, bind)
+        event, summary, kind = "start", "正在处理" + proj["caption"] + "的工作请求。", "fallback"
+        start_key = "start:" + d["turn"]
+        if native:
+            db.execute(
+                "INSERT OR IGNORE INTO seen VALUES(?,?,?)", (d["stream"], start_key, d["seq"] + 1)
+            )
+        else:
+            native = start_key
+    elif ev == "SessionEnd":
+        event, summary = "checkout", "会话已结束。"
+    elif ev == "Interrupt":
+        event, summary = "interrupt", "本轮已中断。"
+    elif ev == "PermissionRequest":
+        if d["phase"] == "standby" and prev["event"] == "wait":
+            return
+        event, summary = "wait", "等待确认下一步操作。"
+    elif ev == "Stop":
+        why = p.get("terminationReason") if not cx else ""
+        if why in ("ERROR", "USER_CANCELED"):
+            event, summary = "interrupt", "执行异常。" if why == "ERROR" else "用户已中断。"
+        elif str(why).startswith("MAX_"):
+            event, summary = "wait", "已达到执行限制，等待处理。"
+        elif not cx and p.get("fullyIdle") is False:
+            event, summary = "activity", "后台步骤仍在运行。"
+        else:
+            event, summary = "turn_end", "本轮已停止，等待下一步。"
+            if prev.get("summary_kind") == "explicit":
+                summary, kind = prev["summary"], "explicit"
+        if prev.get("event") == event and prev["summary"] == summary:
+            return
+    else:
+        if ev == "PostToolUse" and cx:
+            if d["phase"] == "standby" and prev.get("event") == "turn_end":
+                return
+            if p.get("tool_use_id"):
+                native = sha(d["turn"], ev, p["tool_use_id"])
+            if (
+                native
+                and db.execute(
+                    "SELECT 1 FROM seen WHERE stream=? AND k=?", (d["stream"], native)
+                ).fetchone()
+            ):
+                return
+            tool_name = p.get("tool_name")
+        action = {
+            "apply_patch": "修改项目文件",
+            "Edit": "修改项目文件",
+            "Write": "写入项目文件",
+            "edit_file": "修改项目文件",
+            "write_file": "写入项目文件",
+            "Bash": "执行本地命令",
+            "exec_command": "执行本地命令",
+            "run_command": "执行本地命令",
+            "web_search": "查阅资料",
+            "search_web": "查阅资料",
+            "view_image": "检查图像",
+        }.get(tool_name)
+        if (
+            action
+            and prev.get("summary_kind") != "explicit"
+            and (prev.get("summary_kind") == "fallback" or d["phase"] == "standby")
+        ):
+            if proj["pkey"] == "temporary":
+                event, summary = "activity", "正在" + action + "。"
+            else:
+                suffix = "" if proj["caption"].endswith("项目") else "项目"
+                event, summary = "activity", "正在为" + proj["caption"] + suffix + action + "。"
+        elif d["phase"] == "working":
+            if now - d["last_at"] < 300:
+                if native:
+                    db.execute(
+                        "INSERT OR IGNORE INTO seen VALUES(?,?,?)", (d["stream"], native, d["seq"])
+                    )
+                return
+            event, summary, kind = "pulse", prev["summary"], prev["summary_kind"]
+        else:
+            event, summary = "activity", "已恢复执行项目任务。"
+    task = prev.get("task_id") if not newturn else None
+    return store_event(db, d, proj, event, summary, kind, now, task=task, native=native)
+
+
+def issue_handle(db, src, p):
+    # A trusted launcher supplies its own, verified session and turn; no "last thread" lookup.
+    proj = resolve_workspace(
+        db, src, p.get("cwd"), None if src == "codex" else p.get("workspacePaths")
+    )
+    binding = desk_binding(src, proj, ident(p["session"]))
+    now = time.time()
+    with transaction(db):
+        d = db.execute("SELECT * FROM desks WHERE binding=?", (binding,)).fetchone()
+        turn = "t" + sha(ident(p["turn"]))[:18] if src == "codex" else ident(p["turn"])
+        if not d or d["root"] != proj["root"] or d["turn"] != turn or d["closed"]:
+            raise Problem("unbound")
+        if p.get("task_id"):
+            task = ident(p["task_id"])
+            db.execute(
+                "INSERT OR IGNORE INTO assignments VALUES(?,?,?,?,NULL)",
+                (task, proj["pkey"], d["stream"], turn),
+            )
+            r = db.execute(
+                "SELECT * FROM assignments WHERE task=? AND pkey=?", (task, proj["pkey"])
+            ).fetchone()
+            if (r["stream"], r["turn"]) != (d["stream"], turn) or r["final_id"]:
+                raise Problem("owner_conflict")
+        key = secrets.token_urlsafe(32)
+        db.execute("INSERT INTO handles VALUES(?,?,?,?)", (sha(key), d["stream"], turn, now + 3600))
+    return {"handle": key, "expires_in": 3600}
+
+
+def current(db, mode, p):
+    # For the local Codex session only. Never select a thread by recency.
+    sid = ident(os.environ.get("CODEX_THREAD_ID"))
+    proj = project(db, os.getcwd(), auto=True)
+    bind = sha("codex", proj["pkey"], sid)
+    with transaction(db):
+        row = db.execute("SELECT * FROM desks WHERE binding=?", (bind,)).fetchone()
+        if mode == "manual-start" and (not row or not row["seq"] or row["closed"]):
+            db.execute(
+                "INSERT OR IGNORE INTO desks(binding,stream,root,src) VALUES(?,?,?,?)",
+                (
+                    bind,
+                    "codex." + val(db, "device") + "." + secrets.token_hex(8),
+                    proj["root"],
+                    "codex",
+                ),
+            )
+            row = db.execute("SELECT * FROM desks WHERE binding=?", (bind,)).fetchone()
+            d = dict(row)
+            d["turn"] = "manual-" + secrets.token_hex(6)
+            event = "start"
+        else:
+            if not row or row["closed"] or row["phase"] != "working":
+                raise Problem("no_active_turn")
+            d = dict(row)
+            event = "checkout" if mode == "manual-end" else "activity"
+            if mode.startswith("manual") and not d["turn"].startswith("manual-"):
+                raise Problem("hook_managed")
+        if d["root"] != proj["root"]:
+            raise Problem("binding_mismatch")
+        summary = describe_safe(p.get("summary"))
+        if not summary:
+            raise Problem("invalid_summary")
+        prev = json.loads(d["last_ev"] or "{}")
+        if event == "activity" and prev.get("summary") == summary:
+            return {"event_id": prev["event_id"], "repeat": True}
+        e = store_event(
+            db,
+            d,
+            proj,
+            event,
+            summary,
+            "explicit",
+            time.time(),
+            prev.get("task_id") if event != "start" else None,
+        )
+    after_commit(db, e)
+    return e
+
+
+def submit(db, mode, p):
+    now = time.time()
+    with transaction(db):
+        row = db.execute(
+            """SELECT d.* FROM desks d JOIN handles h ON d.stream=h.stream AND d.turn=h.turn
+          WHERE h.digest=? AND h.expires>?""",
+            (sha(p.get("handle", "")), now),
+        ).fetchone()
+        if not row:
+            raise Problem("unbound_or_expired")
+        d = dict(row)
+        if not d["last_ev"]:
+            raise Problem("stale_turn")
+        old = json.loads(d["last_ev"])
+        proj = resolve_workspace(db, d["src"], d["root"])
+        if proj["pkey"] != old["project_key"]:
+            proj = {"root": d["root"], "pkey": old["project_key"], "caption": proj["caption"]}
+        action = p.get("result") if mode == "result" else None
+        summary = describe_safe(p.get("summary"))
+        task = ident(p["task_id"]) if p.get("task_id") else None
+        if mode == "result" and (not task or action not in SELECTS["result"]):
+            raise Problem("invalid_result")
+        if task:
+            a = db.execute(
+                "SELECT * FROM assignments WHERE task=? AND pkey=? AND stream=? AND turn=?",
+                (task, proj["pkey"], d["stream"], d["turn"]),
+            ).fetchone()
+            if not a:
+                raise Problem("not_owner")
+            if a["final_id"]:
+                prev_res = json.loads(
+                    db.execute(
+                        "SELECT payload FROM events WHERE eid=?", (a["final_id"],)
+                    ).fetchone()[0]
+                )
+                if prev_res["result"] != action:
+                    raise Problem("result_conflict")
+                return {"event_id": a["final_id"], "repeat": True}
+        if d["closed"] or (mode == "describe" and d["phase"] != "working"):
+            raise Problem("stale_turn")
+        if mode == "describe" and summary and old["summary"] == summary and old["task_id"] == task:
+            return {"event_id": old["event_id"], "repeat": True}
+        e = store_event(
+            db,
+            d,
+            proj,
+            "task_result" if action else "activity",
+            summary or ("已收到执行结果。" if action else "正在处理项目任务。"),
+            "explicit" if summary else "fallback",
+            now,
+            task or old.get("task_id"),
+            action,
+        )
+        if action:
+            db.execute(
+                "UPDATE assignments SET final_id=? WHERE task=? AND pkey=?",
+                (e["event_id"], task, proj["pkey"]),
+            )
+    after_commit(db, e)
+    return {"event_id": e["event_id"], "delivery": "local_pending"}
+
+
+def prop_type(key, dest):
+    if key == ("stream_id" if dest == "state" else "event_id"):
+        return "title"
+    if key in SELECTS:
+        return "select"
+    return {"at": "date", "seq": "number", "v": "number"}.get(key, "rich_text")
+
+
+def properties(e, dest):
+    out = {}
+    for k in FIELDS:
+        value = e[k]
+        t = prop_type(k, dest)
+        if t in ("title", "rich_text"):
+            value = [] if value is None else [{"type": "text", "text": {"content": value}}]
+        if t == "date":
+            value = {"start": value}
+        if t == "select" and value:
+            value = {"name": value}
+        out[k] = {t: value}
+    return out
+
+
+def extract(page, dest):
+    obj = {}
+    try:
+        for k in FIELDS:
+            t = prop_type(k, dest)
+            v = page["properties"][k][t]
+            if t in ("title", "rich_text"):
+                v = "".join(x["plain_text"] for x in v) or None
+            if t == "date":
+                v = v["start"]
+            if t == "select" and v:
+                v = v["name"]
+            obj[k] = v
+    except (KeyError, TypeError, ValueError):
+        raise Problem("remote_schema")
+    return obj
+
+
+def same(a, b):
+    # Notion dates can be rounded to minute granularity.
+    try:
+        return all(a[k] == b[k] for k in FIELDS if k != "at") and int(
+            datetime.fromisoformat(a["at"].replace("Z", "+00:00")).timestamp() // 60
+        ) == int(datetime.fromisoformat(b["at"].replace("Z", "+00:00")).timestamp() // 60)
+    except (TypeError, KeyError, ValueError):
+        return False
+
+
+class NoRedirect(request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        raise Problem("redirect_refused")
+
+
+class Notion:
+    def __init__(self, token):
+        self.token = token
+        self.last = 0
+        self.open = request.build_opener(NoRedirect)
+        self.use_proxy = bool(request.getproxies().get("https"))
+        self.conn = None
+        self.context = ssl.create_default_context()
+
+    def persistent_call(self, method, path, body):
+        # Keep one authenticated TLS session per drain. Never follow redirects, never
+        # send an uncertain mutation twice without a fresh read of its remote key.
+        safe = method == "GET" or path.endswith("/query") or "/query?" in path
+        for attempt in range(3 if safe else 1):
+            time.sleep(max(0, 1.05 + self.last - time.monotonic()))
+            self.last = time.monotonic()
+            if self.conn is None:
+                self.conn = http.client.HTTPSConnection(
+                    "api.notion.com", timeout=10, context=self.context
+                )
+            try:
+                self.conn.request(
+                    method,
+                    "/v1/" + path,
+                    dump(body).encode() if body is not None else None,
+                    {
+                        "Notion-Version": VERSION,
+                        "Authorization": "Bearer " + self.token,
+                        "Content-Type": "application/json",
+                    },
+                )
+                r = self.conn.getresponse()
+                data = r.read()
+                if r.status in (429, 529):
+                    delay = r.getheader("Retry-After", "")
+                    raise Problem("http_" + str(r.status), int(delay) if delay.isdigit() else 60)
+                if not 200 <= r.status < 300:
+                    raise Problem(
+                        "http_" + str(r.status),
+                        10 if r.status >= 500 or r.status in (408, 409) else 0,
+                    )
+                obj = json.loads(data)
+                if not isinstance(obj, dict):
+                    raise Problem("bad_response", 60)
+                return obj
+            except (OSError, ValueError, http.client.HTTPException) as ex:
+                self.conn.close()
+                self.conn = None
+                if not safe:
+                    raise Problem("network", 15)
+                if attempt == 2:
+                    raise Problem("read_network_" + type(ex).__name__, 20)
+                time.sleep(0.4 * (attempt + 1))
+
+    def call(self, method, path, body=None):
+        if not self.use_proxy:
+            return self.persistent_call(method, path, body)
+        time.sleep(max(0, 1.05 + self.last - time.monotonic()))
+        self.last = time.monotonic()
+        req = request.Request(
+            "https://api.notion.com/v1/" + path,
+            data=dump(body).encode() if body is not None else None,
+            method=method,
+            headers={
+                "Notion-Version": VERSION,
+                "Authorization": "Bearer " + self.token,
+                "Content-Type": "application/json",
+            },
+        )
+        try:
+            with self.open.open(req, timeout=7) as r:
+                obj = json.load(r)
+                if not isinstance(obj, dict):
+                    raise Problem("bad_response", 60)
+                return obj
+        except error.HTTPError as ex:
+            delay = ex.headers.get("Retry-After", "")
+            if ex.code in (429, 529):
+                raise Problem("http_" + str(ex.code), int(delay) if delay.isdigit() else 60)
+            raise Problem(
+                "http_" + str(ex.code), 10 if ex.code >= 500 or ex.code in (408, 409) else 0
+            )
+        except (OSError, ValueError, TimeoutError):
+            raise Problem("network", 15)
+
+    def check(self):
+        for dest, id_ in DS.items():
+            obj = self.call("GET", "data_sources/" + id_)
+            actual = obj.get("properties", {})
+            if not isinstance(actual, dict):
+                raise Problem("schema_shape")
+            for key in FIELDS:
+                t = prop_type(key, dest)
+                if key not in actual or actual[key].get("type") != t:
+                    raise Problem(dest + "_type_" + key)
+                if t == "select" and not set(SELECTS[key]) <= {
+                    o["name"] for o in actual[key][t]["options"]
+                }:
+                    raise Problem(dest + "_enum_" + key)
+
+    def lookup(self, dest, e):
+        key = "stream_id" if dest == "state" else "event_id"
+        url = (
+            "data_sources/"
+            + DS[dest]
+            + "/query?"
+            + parse.urlencode([("filter_properties", k) for k in FIELDS])
+        )
+        q = {
+            "page_size": 2,
+            "result_type": "page",
+            "filter": {"property": key, "title": {"equals": e[key]}},
+        }
+        r = self.call("POST", url, q)
+        if "results" not in r or not isinstance(r["results"], list):
+            raise Problem("missing_results", 60)
+        if (
+            len(r["results"]) > 1
+            or r.get("has_more")
+            or (r.get("request_status") or {}).get("type") == "incomplete"
+        ):
+            raise Problem("duplicate_or_incomplete")
+        return r["results"][0] if r["results"] else None
+
+    def send(self, dest, e, previous=""):
+        page = self.lookup(dest, e)
+        if page:
+            remote = extract(page, dest)
+            page_id = str(UUID(page["id"]))
+            if same(e, remote):
+                return page_id
+            if (
+                dest != "state"
+                or remote["stream_id"] != e["stream_id"]
+                or remote["seq"] is None
+                or remote["seq"] >= e["seq"]
+            ):
+                raise Problem("remote_conflict")
+            if remote["source"] != e["source"] or remote["project_key"] != e["project_key"]:
+                raise Problem("identity_conflict")
+            r = self.call("PATCH", "pages/" + page_id, {"properties": properties(e, dest)})
+            if str(UUID(r["id"])) != page_id:
+                raise Problem("wrong_ack")
+        else:
+            if (
+                previous
+                and previous not in ("http_429", "http_529", "retry_missing")
+                and not previous.startswith("read_network_")
+            ):
+                # Re-query before creating a page after an ambiguous timeout.
+                raise Problem("retry_missing", 45)
+            r = self.call(
+                "POST",
+                "pages",
+                {
+                    "parent": {"type": "data_source_id", "data_source_id": DS[dest]},
+                    "properties": properties(e, dest),
+                },
+            )
+        if not r.get("id"):
+            raise Problem("ambiguous_ack", 30)
+        return str(UUID(r["id"]))
+
+
+def transport():
+    value = os.environ.get("CW_TRANSPORT", "local").strip().lower()
+    if value not in ("local", "http", "notion", "off"):
+        raise Problem("invalid_transport")
+    return value
+
+
+def destination():
+    mode = transport()
+    if mode == "local":
+        from cw.engine import Local
+
+        return Local()
+    if mode == "http":
+        from cw.delivery import HttpSink
+
+        return HttpSink(Problem)
+    if mode == "notion":
+        if not all(DS.values()) or DS["state"] == DS["history"]:
+            raise Problem("set_distinct_notion_ids")
+        token = os.environ.get("CW_NOTION_TOKEN", "").strip()
+        if not token:
+            raise Problem("missing_notion_token")
+        return Notion(token)
+    raise Problem("disabled")
+
+
+def doctor(db):
+    active = transport() != "off"
+    targets = {}
+    for r in db.execute("SELECT target,state,count(*) n FROM deliveries GROUP BY target,state"):
+        targets.setdefault(r["target"], {})[r["state"]] = r["n"]
+    since = db.execute("""SELECT min(created) FROM events JOIN deliveries USING(eid)
+      WHERE state IN ('pending','paused')""").fetchone()[0]
+    return {
+        "mode": transport() if active else "local_only",
+        "queue": targets,
+        "registered_roots": db.execute("SELECT count(*) FROM projects").fetchone()[0],
+        "oldest_unconfirmed_seconds": max(0, int(time.time() - since)) if since else 0,
+        "md_pending": db.execute("SELECT count(*) FROM desks WHERE md_dirty=1").fetchone()[0],
+        "md_mirrored": db.execute(
+            "SELECT count(*) FROM kv WHERE k LIKE 'mirror:%' AND v='1'"
+        ).fetchone()[0],
+        "issues": [
+            r[0]
+            for r in db.execute(
+                "SELECT DISTINCT err FROM deliveries WHERE state IN ('paused','pending') AND err IS NOT NULL"
+            )
+        ],
+        "last_ack": val(db, "last_ack"),
+        "service_error": val(db, "service_error"),
+        "last_hook": val(db, "last_hook"),
+        "hook_error": val(db, "hook_error"),
+    }
+
+
+def watch_this(db):
+    """Opt in only the invoking local Codex session. Never enumerate conversations."""
+    proj = project(db, os.getcwd())
+    sid = ident(os.environ.get("CODEX_THREAD_ID"))
+    b = sha("codex", proj["pkey"], sid)
+    d = db.execute("SELECT * FROM desks WHERE binding=? AND root=?", (b, proj["root"])).fetchone()
+    if not d:
+        raise Problem("project_not_bound")
+    turns = meta_turns(sid)
+    if not turns or not turns[0]["startedAt"]:
+        raise Problem("pilot_no_turn")
+    cfg = dict(
+        sid=sid,
+        binding=b,
+        root=proj["root"],
+        key=proj["pkey"],
+        since=turns[0]["startedAt"],
+        armed=time.time(),
+    )
+    path = restricted(DATA / "pilot.json")
+    if path.exists():
+        if json.loads(path.read_text())["binding"] != b:
+            raise Problem("pilot_already_exists")
+    else:
+        exclusive(path, dump(cfg))
+    atomic(DATA / "notify", "pilot")
+    return {"stream_id": d["stream"], "watch": "turn_timestamps_only"}
+
+
+@contextlib.contextmanager
+def metadata_rpc():
+    # Ask only for metadata. Discard error bodies and any unsolicited output.
+    p = subprocess.Popen(
+        [CODEX, "app-server", "--stdio"],
+        cwd=HERE,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        bufsize=0,
+    )
+    deadline = time.monotonic() + 75
+    sel = selectors.DefaultSelector()
+    sel.register(p.stdout, selectors.EVENT_READ)
+    try:
+
+        def send(method, params, idx):
+            if time.monotonic() >= deadline:
+                raise Problem("metadata_deadline")
+            req = {"method": method, "params": params}
+            if idx:
+                req["id"] = idx
+            p.stdin.write((dump(req) + "\n").encode())
+            if not idx:
+                return
+            end = min(deadline, time.monotonic() + (45 if idx == 1 else 32))
+            buf = b""
+            while time.monotonic() < end and sel.select(max(0, end - time.monotonic())):
+                block = os.read(p.stdout.fileno(), 65536)
+                if not block:
+                    break
+                buf += block
+                lines = buf.split(b"\n")
+                buf = lines.pop()
+                for line in lines:
+                    res = json.loads(line)
+                    if res.get("id") != idx:
+                        continue
+                    if "result" not in res:
+                        raise Problem("metadata_error")
+                    return res["result"]
+            raise Problem("metadata_timeout_" + str(idx))
+
+        send(
+            "initialize",
+            {
+                "clientInfo": {"name": "cw_status", "title": "Cyber Workspace", "version": "1.1"},
+                "capabilities": {"experimentalApi": True},
+            },
+            1,
+        )
+        send("initialized", {}, None)
+        yield send
+    finally:
+        sel.close()
+        p.stdin.close()
+        try:
+            p.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            p.terminate()
+            try:
+                p.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+        p.stdout.close()
+
+
+def read_turns(send, sid, limit, idx):
+    result = send(
+        "thread/turns/list",
+        {"threadId": sid, "limit": limit, "sortDirection": "desc", "itemsView": "notLoaded"},
+        idx,
+    )
+    if any(t.get("items") or t.get("itemsView") != "notLoaded" for t in result["data"]):
+        raise Problem("unexpected_items")
+    return [
+        {k: t.get(k) for k in ("id", "startedAt", "completedAt", "status")} for t in result["data"]
+    ]
+
+
+def meta_turns(sid):
+    with metadata_rpc() as send:
+        return read_turns(send, sid, 8, 2)
+
+
+def iter_recent(send, now, live):
+    # Indexed interactive, top-level local threads for the current account only.
+    # Ignore names/previews and any extra fields. No transcript, history repair or resume.
+    base = dict(
+        currentAccountOnly=True,
+        useStateDbOnly=True,
+        archived=False,
+        sortKey="updated_at",
+        sortDirection="desc",
+        limit=50,
+    )
+    seen = set()
+    cursor = None
+    for page in range(12):
+        params = dict(base)
+        if cursor:
+            params["cursor"] = cursor
+        r = send("thread/list", params, 5 + page)
+        old = False
+        for t in r.get("data", []):
+            sid = t.get("id")
+            if (
+                not sid
+                or sid in seen
+                or t.get("ephemeral")
+                or t.get("parentThreadId")
+                or t.get("attachedToThreadId")
+            ):
+                continue
+            if t.get("source") not in ("vscode", "cli", "appServer"):
+                continue
+            if (t.get("updatedAt") or 0) < now - 86400 and sid not in live:
+                old = True
+                continue
+            seen.add(sid)
+            yield dict(
+                sid=ident(sid),
+                session=ident(t.get("sessionId") or sid),
+                cwd=t.get("cwd") or "",
+                updated=int(t.get("updatedAt") or 0),
+                observed=live.get(sid)
+                or (int(now) if (t.get("status") or {}).get("type") == "active" else None),
+            )
+        cursor = r.get("nextCursor")
+        if not cursor or old:
+            break
+
+
+def meta_project(db, cwd):
+    if cwd and os.path.isabs(cwd):
+        root = os.path.normpath(cwd)
+        for proj in db.execute("SELECT * FROM projects ORDER BY length(root) DESC"):
+            if Path(root).is_relative_to(proj["root"]):
+                return proj
+    return project(db, cwd, auto=True)
+
+
+def recover_metadata(db, meta, t, now, verify=False):
+    # Preserve source times. 'interrupted' with no completedAt is ambiguous across hosts.
+    start, end = t.get("startedAt"), t.get("completedAt")
+    if not isinstance(start, (int, float)) or not start or start > now + 5:
+        return "invalid"
+    if t.get("status") not in ("interrupted", "completed", "inProgress", "failed"):
+        return "invalid"
+    if end is not None and (not isinstance(end, (int, float)) or end < start or end > now + 5):
+        return "invalid"
+    proj = meta_project(db, meta["cwd"])
+    if proj["pkey"] in ("unassigned", "temporary") and os.environ.get("CW_DISCOVER", "0") != "1":
+        return "unregistered"
+    bind = sha("codex", proj["pkey"], meta["session"])
+    turn = "t" + sha(ident(t["id"]))[:18]
+    native = "start:" + turn
+    new = None
+    with transaction(db):
+        row = db.execute("SELECT * FROM desks WHERE binding=?", (bind,)).fetchone()
+        if row and row["root"] != proj["root"]:
+            return "other_root"
+        if row and row["turn"] == turn:
+            if (
+                not end
+                or row["closed"]
+                or row["phase"] == "standby"
+                and json.loads(row["last_ev"])["event"] == "turn_end"
+            ):
+                return "present"
+            if not db.execute(
+                "SELECT 1 FROM seen WHERE stream=? AND k=?", (row["stream"], "meta:" + turn)
+            ).fetchone():
+                return "native"
+            if end + 1 < row["last_at"] or t["status"] not in (
+                "completed",
+                "failed",
+                "interrupted",
+            ):
+                return "invalid"
+            if verify:
+                return "would_close"
+            last = json.loads(row["last_ev"])
+            ev = "turn_end" if t["status"] == "completed" else "interrupt"
+            desc = "本轮已结束，等待下一步。" if ev == "turn_end" else "本轮已中断或出错。"
+            new = store_event(
+                db,
+                dict(row),
+                proj,
+                ev,
+                desc,
+                "rule",
+                max(end, row["last_at"]),
+                task=last.get("task_id"),
+            )
+            result = "closed"
+        else:
+            # Never backfill old *finished* history, and never invent a start for idle sessions.
+            if end or t["status"] not in ("inProgress", "interrupted"):
+                return "finished"
+            observed = meta.get("observed")
+            if not observed and start < now - 86400:
+                return "stale"
+            if (
+                not observed
+                and t["status"] == "interrupted"
+                and start < max(now - 1800, float(val(db, "global_since") or 0))
+            ):
+                return "unconfirmed"
+            if row and (
+                start < row["last_at"]
+                or db.execute(
+                    "SELECT 1 FROM seen WHERE stream=? AND k=?", (row["stream"], native)
+                ).fetchone()
+            ):
+                return "older"
+            if verify:
+                return "would_start"
+            if not row:
+                db.execute(
+                    "INSERT INTO desks(binding,stream,root,src) VALUES(?,?,?,?)",
+                    (
+                        bind,
+                        "codex." + val(db, "device") + "." + secrets.token_hex(8),
+                        proj["root"],
+                        "codex",
+                    ),
+                )
+                row = db.execute("SELECT * FROM desks WHERE binding=?", (bind,)).fetchone()
+            d = dict(row)
+            d["turn"] = turn
+            new = store_event(
+                db,
+                d,
+                proj,
+                "start",
+                "收到" + proj["caption"] + "项目的工作请求。",
+                "fallback",
+                start,
+                native=native,
+            )
+            db.execute("INSERT INTO seen VALUES(?,?,?)", (d["stream"], "meta:" + turn, new["seq"]))
+            # One live observation can record a long quiet turn as standby. Never renew it by polling.
+            if observed and start + 600 <= observed <= now + 5:
+                d["seq"] = new["seq"]
+                new = store_event(
+                    db, d, proj, "wait", "本轮仍在进行，暂未收到新的执行进度。", "rule", observed
+                )
+            result = "registered"
+    if new:
+        after_commit(db, new)
+    return result
+
+
+def global_poll(db, force=False, live=None, verify=False):
+    live = live or {}
+    now = time.time()
+    if not force and now - float(val(db, "global_attempt") or 0) < 90:
+        return {}
+    with open(restricted(DATA / "backfill.lock"), "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Problem("scanner_busy")
+        if not verify:
+            put(db, "global_attempt", str(now))
+        counts = {}
+        with metadata_rpc() as send:
+            for i, meta in enumerate(iter_recent(send, now, live)):
+                try:
+                    turns = read_turns(send, meta["sid"], 1, 100 + i)
+                    result = (
+                        recover_metadata(db, meta, turns[0], time.time(), verify)
+                        if turns
+                        else "empty"
+                    )
+                except Problem as ex:
+                    if ex.code not in ("metadata_error", "invalid_identifier"):
+                        raise
+                    result = "skipped"
+                counts[result] = counts.get(result, 0) + 1
+        if not verify:
+            put(db, "global_checked", stamp(time.time()))
+            put(db, "global_scan", dump(counts))
+            put(db, "global_error", None)
+        return counts
+
+
+def reconcile(db, cfg, turns, now):
+    b = cfg["binding"]
+    if sha("codex", cfg["key"], cfg["sid"]) != b:
+        raise Problem("pilot_identity")
+    proj = db.execute(
+        "SELECT * FROM projects WHERE root=? AND pkey=?", (cfg["root"], cfg["key"])
+    ).fetchone()
+    if not proj:
+        raise Problem("pilot_project")
+    for t in reversed(turns):
+        start, end = t["startedAt"], t["completedAt"]
+        if not start or start < cfg["since"] or start > now + 5:
+            continue
+        turn = "t" + sha(ident(t["id"]))[:18]
+        with transaction(db):
+            d = dict(
+                db.execute(
+                    "SELECT * FROM desks WHERE binding=? AND root=?", (b, cfg["root"])
+                ).fetchone()
+            )
+            if d["turn"] != turn:
+                if (
+                    start < d["last_at"]
+                    or db.execute(
+                        "SELECT 1 FROM seen WHERE stream=? AND k=?", (d["stream"], "start:" + turn)
+                    ).fetchone()
+                ):
+                    continue
+                d["turn"] = turn
+                store_event(
+                    db,
+                    d,
+                    proj,
+                    "start",
+                    "收到" + proj["caption"] + "项目的新请求。",
+                    "fallback",
+                    start,
+                    native="start:" + turn,
+                )
+                put(db, "pilot_event", d["stream"] + ":" + str(d["seq"] + 1))
+                d = dict(db.execute("SELECT * FROM desks WHERE binding=?", (b,)).fetchone())
+            # A separate app-server can report interrupted while the real host is
+            # still working. A recorded finish time is required for terminal events.
+            if not end or end < start or end > now + 5 or d["closed"]:
+                continue
+            if t["status"] not in ("completed", "failed", "interrupted"):
+                continue
+            last = json.loads(d["last_ev"])
+            if last["event"] == "turn_end" or end + 1 < d["last_at"]:
+                continue
+            ev = "turn_end" if t["status"] == "completed" else "interrupt"
+            desc = "本轮已停止，等待下一步。" if ev == "turn_end" else "本轮已中断或出错。"
+            kind = "rule"
+            if last["summary_kind"] == "explicit" and ev == "turn_end":
+                desc, kind = last["summary"], "explicit"
+            obj = store_event(
+                db, d, proj, ev, desc, kind, max(d["last_at"], end), task=last.get("task_id")
+            )
+            put(db, "pilot_event", obj["event_id"])
+
+
+def poll_pilot(db):
+    path = DATA / "pilot.json"
+    if not path.is_file():
+        return
+    try:
+        cfg = json.loads(restricted(path).read_text())
+        if float(val(db, "submit:" + cfg["binding"]) or 0) >= cfg["armed"]:
+            put(db, "pilot_mode", "native_submit")
+            return
+        if time.time() - float(val(db, "pilot_checked") or 0) < 12:
+            return
+        turns = meta_turns(cfg["sid"])
+        reconcile(db, cfg, turns, time.time())
+        put(db, "pilot_mode", "metadata")
+        put(db, "pilot_checked", str(time.time()))
+        put(db, "pilot_error", None)
+    except Exception as ex:
+        put(db, "pilot_error", ex.code if isinstance(ex, Problem) else type(ex).__name__)
+
+
+def service_cycle(db):
+    """Do not hold the outbound lock while the local Codex metadata service starts."""
+    if (
+        transport() == "off"
+        or val(db, "global_mode") != "on"
+        or time.time() - float(val(db, "global_attempt") or 0) < 90
+    ):
+        return drain(db)
+    import threading
+
+    def observe():
+        with contextlib.closing(setup()) as obs:
+            try:
+                global_poll(obs)
+            except Exception as ex:
+                put(obs, "global_error", ex.code if isinstance(ex, Problem) else type(ex).__name__)
+
+    job = threading.Thread(target=observe, name="cw-index")
+    job.start()
+    while job.is_alive():
+        if db.execute(
+            "SELECT 1 FROM deliveries WHERE state='pending' AND due<=? LIMIT 1", (time.time(),)
+        ).fetchone():
+            drain(db)
+        job.join(5)
+    return drain(db)
+
+
+def drain(db, client=None, limit=12):
+    live = client is None
+    with open(restricted(DATA / "sync.lock"), "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {"busy": True}
+        if live and (transport() != "off") and val(db, "global_mode") != "on":
+            poll_pilot(db)
+        for row in db.execute("SELECT stream FROM desks WHERE md_dirty=1 LIMIT 20").fetchall():
+            try:
+                snapshot(db, row[0])
+            except (Problem, OSError, UnicodeError, sqlite3.Error):
+                pass
+        try:
+            enabled = client is not None or (transport() != "off")
+            if not enabled:
+                return doctor(db)
+            if float(val(db, "retry_time") or 0) > time.time():
+                return doctor(db)
+            for i in range(limit):
+                if live and transport() == "off":
+                    break
+                row = db.execute(
+                    """SELECT d.*, e.payload FROM deliveries d JOIN events e USING(eid)
+                     JOIN desks a ON e.stream=a.stream WHERE d.state='pending' AND d.due<=?
+                     AND (d.target='history' OR e.seq=a.seq)
+                     ORDER BY CASE WHEN e.seq=a.seq AND d.target='state' THEN 0 ELSE 1 END,
+                     d.tries,e.created ASC LIMIT 1""",
+                    (time.time(),),
+                ).fetchone()
+                if not row:
+                    break
+                if client is None:
+                    client = destination()
+                e = json.loads(row["payload"])
+                try:
+                    page = client.send(row["target"], e, row["err"])
+                except Exception as ex:
+                    issue = ex if isinstance(ex, Problem) else Problem("invalid_response", 60)
+                    delay = max(
+                        issue.delay, min(1800, 2 ** min(row["tries"] + 2, 10)) + random.random() * 3
+                    )
+                    state = "pending" if issue.delay else "paused"
+                    with transaction(db):
+                        db.execute(
+                            """UPDATE deliveries SET err=?,state=?,tries=tries+1,due=?,updated=?
+                            WHERE eid=? AND target=? AND state='pending'""",
+                            (
+                                issue.code,
+                                state,
+                                time.time() + delay,
+                                time.time(),
+                                row["eid"],
+                                row["target"],
+                            ),
+                        )
+                        if issue.code in ("http_429", "http_529", "network"):
+                            put(db, "retry_time", str(time.time() + delay))
+                    if issue.code in (
+                        "http_429",
+                        "http_529",
+                        "network",
+                        "http_401",
+                        "http_403",
+                    ) or issue.code.startswith("read_network_"):
+                        break
+                else:
+                    with transaction(db):
+                        db.execute(
+                            """UPDATE deliveries SET state='acked',page=?,err=NULL,updated=?
+                            WHERE eid=? AND target=?""",
+                            (page, time.time(), row["eid"], row["target"]),
+                        )
+                        put(db, "last_ack", stamp(time.time()))
+                        put(db, "service_error", None)
+            return doctor(db)
+        finally:
+            atomic(DATA / "health.json", dump(doctor(db)))
+
+
+def hooks(source):
+    cmd = shlex.join([sys.executable, "-I", str(HERE / "cyberctl"), "hook", source])
+    if source == "codex":
+        handler = [{"type": "command", "command": cmd, "timeout": 2}]
+        return {"hooks": {name: [{"hooks": handler}] for name in HOOKS[source]}}
+    handler = [{"type": "command", "command": cmd, "timeout": 5}]
+    return {
+        "cyber-workspace": {
+            name: ([{"matcher": "*", "hooks": handler}] if name == "PostToolUse" else handler)
+            for name in HOOKS[source]
+        }
+    }
+
+
+def install_hook(db, source, root):
+    if source == "codex" and (Path.home() / ".codex/hooks.json").is_file():
+        raise Problem("user_hooks_installed")
+    if source == "antigravity" and (Path.home() / ".gemini/config/hooks.json").is_file():
+        raise Problem("user_hooks_installed")
+    root = Path(root).resolve(strict=True)
+    if project(db, str(root))["root"] != str(root):
+        raise Problem("unregistered_root")
+    folder = root / (".codex" if source == "codex" else ".agents")
+    folder.mkdir(exist_ok=True, mode=0o700)
+    validate_folder(folder)
+    path = restricted(folder / "hooks.json")
+    if path.exists():
+        raise Problem("existing_hooks_merge_manually")
+    exclusive(path, json.dumps(hooks(source), ensure_ascii=False, indent=2) + "\n")
+    return {"created": str(path), "review_required": True}
+
+
+def plist():
+    return plistlib.dumps(
+        dict(
+            Label=LABEL,
+            ProgramArguments=[sys.executable, "-I", str(HERE / "cyberctl"), "drain"],
+            RunAtLoad=True,
+            StartInterval=30,
+            WatchPaths=[str(DATA / "notify")],
+            ProcessType="Adaptive",
+            ThrottleInterval=5,
+            StandardErrorPath=str(DATA / "launch-error.log"),
+            StandardOutPath="/dev/null",
+            Umask=63,
+        )
+    )
+
+
+def main():
+    p = argparse.ArgumentParser(description="CW/1 本地采集器和共用上传器")
+    sp = p.add_subparsers(dest="cmd", required=True)
+    x = sp.add_parser("register")
+    x.add_argument("root")
+    x.add_argument("key")
+    x.add_argument("caption")
+    for name in ("hook", "hooks", "install-hook", "bind"):
+        x = sp.add_parser(name)
+        x.add_argument("source", choices=SOURCES)
+        if name == "install-hook":
+            x.add_argument("root")
+    for name in ("describe", "result", "describe-current", "manual-start", "manual-end"):
+        x = sp.add_parser(name)
+        x.add_argument("--stdin", action="store_true", required=True)
+    x = sp.add_parser("backfill")
+    x.add_argument("action", choices=("enable", "disable", "scan", "verify"))
+    x.add_argument("--live-stdin", action="store_true")
+    for name in ("doctor", "drain", "retry", "plist", "check", "watch-this"):
+        sp.add_parser(name)
+    a = p.parse_args()
+    if a.cmd == "hooks":
+        print(json.dumps(hooks(a.source), ensure_ascii=False, indent=2))
+        return
+    if a.cmd == "plist":
+        sys.stdout.buffer.write(plist())
+        return
+    if a.cmd == "doctor" and (DATA / "outbox.sqlite").is_file():
+        db = sqlite3.connect((DATA / "outbox.sqlite").as_uri() + "?mode=ro", uri=True)
+        db.row_factory = sqlite3.Row
+    else:
+        db = setup()
+    if a.cmd == "hook":
+        result = {}
+        try:
+            data = json.load(sys.stdin)
+            if a.source == "antigravity" and data.get("hookEventName") == "Stop":
+                result = {"decision": "stop"}
+            ingest(db, a.source, data)
+            put(db, "last_hook", stamp(time.time()))
+            put(db, "hook_error", None)
+        except Exception as ex:
+            put(db, "hook_error", ex.code if isinstance(ex, Problem) else "invalid_or_busy")
+        print(dump(result))
+        return
+    if a.cmd == "register":
+        r = register(db, a.root, a.key, a.caption)
+        if transport() == "local":
+            from cw.engine import Local
+
+            Local().store.register_project(a.key, a.caption)
+    elif a.cmd == "install-hook":
+        r = install_hook(db, a.source, a.root)
+    elif a.cmd == "doctor":
+        r = doctor(db)
+        r.update(
+            {k: val(db, k) for k in ("pilot_mode", "pilot_checked", "pilot_error", "pilot_event")}
+        )
+        r.update(
+            {
+                k: val(db, k)
+                for k in ("global_mode", "global_checked", "global_error", "global_scan")
+            }
+        )
+    elif a.cmd == "backfill":
+        if a.action == "disable":
+            put(db, "global_mode", "off")
+            r = {"global_mode": "off"}
+        else:
+            proof = json.load(sys.stdin) if a.live_stdin else []
+            if not isinstance(proof, list) or len(proof) > 100:
+                raise Problem("invalid_live_list")
+            live = {}
+            for o in proof:
+                if o.get("host") != "local" or o.get("status") != "active":
+                    continue
+                if abs(time.time() - int(o["observed"])) > 120:
+                    raise Problem("live_proof_expired")
+                live[ident(o["id"])] = int(o["observed"])
+            if a.action == "enable":
+                with transaction(db):
+                    put(db, "global_mode", "on")
+                    put(db, "pilot_mode", "global")
+                    put(db, "pilot_error", None)
+                    if not val(db, "global_since"):
+                        put(db, "global_since", str(int(time.time())))
+            r = global_poll(db, force=True, live=live, verify=a.action == "verify")
+    elif a.cmd == "watch-this":
+        r = watch_this(db)
+    elif a.cmd == "drain":
+        r = service_cycle(db)
+    elif a.cmd == "bind":
+        r = issue_handle(db, a.source, json.load(sys.stdin))
+    elif a.cmd in ("describe-current", "manual-start", "manual-end"):
+        r = current(db, a.cmd, json.load(sys.stdin))
+    elif a.cmd in ("describe", "result"):
+        r = submit(db, a.cmd, json.load(sys.stdin))
+    elif a.cmd == "retry":
+        db.execute("UPDATE deliveries SET state='pending',due=0 WHERE state='paused'")
+        r = doctor(db)
+    elif a.cmd == "check":
+        client = destination()
+        if hasattr(client, "check"):
+            client.check()
+        r = {"configured": transport()}
+    print(json.dumps(r, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as ex:
+        if len(sys.argv) > 1 and sys.argv[1] == "hook":
+            print("{}")
+        else:
+            code = ex.code if isinstance(ex, Problem) else type(ex).__name__
+            if len(sys.argv) > 1 and sys.argv[1] == "drain":
+                try:
+                    con = setup()
+                    put(con, "service_error", code)
+                    atomic(DATA / "health.json", dump(doctor(con)))
+                except Exception:
+                    pass
+            print("CW/1 " + code, file=sys.stderr)
+            sys.exit(1)

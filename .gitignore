@@ -1,0 +1,33 @@
+# Local state and credentials
+.cwdata/
+.cyber-status/
+.codex/
+.agents/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.sqlite*
+*.db
+*.db-*
+*.log
+*.plist
+*.jsonl
+team.local.json
+
+# Tool caches
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.DS_Store
+node_modules/
+*.tsbuildinfo
+.coverage
+coverage/
+.idea/
+.vscode/
+.playwright-cli/

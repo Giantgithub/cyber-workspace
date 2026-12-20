@@ -1,0 +1,20 @@
+[
+  {
+    "role_id": "reviewer",
+    "name": "评审助手",
+    "role_desc": "检查交付清单",
+    "position": "head",
+    "streams": [
+      "grok.reviewer"
+    ]
+  },
+  {
+    "role_id": "editor",
+    "name": "文档助手",
+    "role_desc": "维护使用说明",
+    "position": "top-1",
+    "streams": [
+      "grok.editor"
+    ]
+  }
+]
