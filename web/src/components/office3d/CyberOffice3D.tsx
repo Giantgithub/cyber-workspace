@@ -800,7 +800,7 @@ export function CyberOffice3D({
     if (!ctx) return;
     const { layout: lay, lighting: mode } = stateRef.current;
     const night = mode === "evening";
-    const sig = `${lay.devBayCount}:${lay.teamSlots.length}:${lay.teamTableLength}:${lay.indepSlots.length}:${night ? "n" : "d"}`;
+    const sig = `${lay.devBayCount}:${lay.codexSlots.length}:${lay.agSlots.length}:${lay.claudeSlots.length}:${lay.teamSlots.length}:${lay.teamTableLength}:${lay.indepSlots.length}:${night ? "n" : "d"}`;
     if (ctx.archSignature === sig) return;
     ctx.archSignature = sig;
 

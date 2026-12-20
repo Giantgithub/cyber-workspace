@@ -30,7 +30,7 @@ from uuid import UUID
 HERE = Path(__file__).resolve().parent
 # A fresh installation never reads the service data or credentials of another copy.
 sys.path.insert(0, str(HERE))
-from cw import routing
+from cw import claude, routing
 from cw.settings import DATA as HOME
 
 DATA = HOME / "client"
@@ -38,7 +38,7 @@ CODEX = os.environ.get("CW_CODEX_CLI") or "codex"
 DS = {k: os.environ.get("CW_" + k.upper() + "_DATA_SOURCE_ID", "") for k in ("state", "history")}
 VERSION = os.environ.get("CW_NOTION_VERSION", "2026-12-01")
 LABEL = "org.cyberworkspace.collector"
-SOURCES = {"codex": "Codex", "antigravity": "Antigravity"}
+SOURCES = {"codex": "Codex", "antigravity": "Antigravity", "claude": "Claude Code"}
 STATUS = {
     "start": "working",
     "activity": "working",
@@ -51,10 +51,11 @@ STATUS = {
 }
 HOOKS = dict(
     codex="SessionStart UserPromptSubmit PostToolUse PermissionRequest Stop Interrupt SessionEnd".split(),
+    claude=claude.EVENTS,
     antigravity="SessionStart PreInvocation PostToolUse Stop".split(),
 )
 SELECTS = dict(
-    source="codex antigravity agent team dot work runner".split(),
+    source="codex antigravity claude agent team dot work runner".split(),
     event=list(STATUS),
     status=["working", "standby", "offline"],
     result=["completed", "failed", "cancelled"],
@@ -231,7 +232,7 @@ def project(db, cwd, *, auto=False):
 def resolve_workspace(db, src, cwd=None, workspace_paths=None):
     # Central workspace resolver shared by map_hook, issue_handle and submit.
     # Preserves Codex behaviour while supporting Antigravity cwd + workspacePaths rules.
-    if src == "codex":
+    if src in ("codex", "claude"):
         return project(db, cwd, auto=True)
     if isinstance(cwd, str) and cwd.strip():
         return project(db, cwd.strip(), auto=True)
@@ -271,7 +272,7 @@ def resolve_workspace(db, src, cwd=None, workspace_paths=None):
 
 
 def desk_binding(src, proj, sid):
-    if src == "antigravity" and proj["pkey"] == "unassigned":
+    if src in ("antigravity", "claude") and proj["pkey"] == "unassigned":
         return sha(src, proj["pkey"], sid, proj["root"])
     return sha(src, proj["pkey"], sid)
 
@@ -442,12 +443,15 @@ def ingest(db, src, p, now=None):
 
 def map_hook(db, src, p, now, extra=None):
     cx = src == "codex"
-    ev = p.get("hook_event_name" if cx else "hookEventName")
+    cc = src == "claude"
+    ev = p.get("hook_event_name" if cx or cc else "hookEventName")
     if ev not in HOOKS[src]:
         return
-    sid = ident(p.get("session_id" if cx else "conversationId"))
+    sid = ident(p.get("session_id" if cx or cc else "conversationId"))
+    if cc and p.get("agent_id"):
+        return
     if (cx and (p.get("agent_id") or p.get("agent_type") == "subagent")) or (
-        not cx and (p.get("rootConversationId") or sid) != sid
+        src == "antigravity" and (p.get("rootConversationId") or sid) != sid
     ):
         return
     proj = resolve_workspace(db, src, p.get("cwd"), None if cx else p.get("workspacePaths"))
@@ -469,7 +473,12 @@ def map_hook(db, src, p, now, extra=None):
     newturn = False
     native = None
     tool_name = None
-    if cx:
+    if cc:
+        outcome = claude.step(db, d, p, prev, sha, ident)
+        if outcome is None:
+            return
+        ev, newturn, native, tool_name = outcome
+    elif cx:
         if ev != "SessionEnd":
             turn = "t" + sha(ident(p.get("turn_id")))[:18]
             if ev == "UserPromptSubmit":
@@ -582,6 +591,12 @@ def map_hook(db, src, p, now, extra=None):
                         extra.append(closed)
             put(db, skey, bind)
         event, summary, kind = "start", "正在处理" + proj["caption"] + "的工作请求。", "fallback"
+        if cc and ev == "PermissionRequest":
+            event, summary, kind = "wait", "等待用户确认。", "rule"
+        elif cc and ev == "Interrupt":
+            event, summary, kind = "interrupt", "本轮已中断。", "rule"
+        elif cc and ev == "PostToolUseFailure":
+            summary, kind = "工具执行失败，等待后续处理。", "rule"
         start_key = "start:" + d["turn"]
         if native:
             db.execute(
@@ -593,10 +608,16 @@ def map_hook(db, src, p, now, extra=None):
         event, summary = "checkout", "会话已结束。"
     elif ev == "Interrupt":
         event, summary = "interrupt", "本轮已中断。"
+        if cc and p.get("hook_event_name") == "StopFailure":
+            summary = "本轮因服务错误停止。"
     elif ev == "PermissionRequest":
         if d["phase"] == "standby" and prev["event"] == "wait":
             return
         event, summary = "wait", "等待确认下一步操作。"
+        if cc and tool_name == "AskUserQuestion":
+            summary = "等待用户回答问题。"
+    elif cc and ev == "PostToolUseFailure":
+        event, summary = "activity", "工具执行失败，等待后续处理。"
     elif ev == "Stop":
         why = p.get("terminationReason") if not cx else ""
         if why in ("ERROR", "USER_CANCELED"):
@@ -615,6 +636,10 @@ def map_hook(db, src, p, now, extra=None):
         action = {
             "apply_patch": "修改项目文件",
             "Edit": "修改项目文件",
+            "Read": "查看项目文件",
+            "NotebookEdit": "修改笔记本",
+            "Grep": "检索项目文件",
+            "Glob": "检索项目目录",
             "Write": "写入项目文件",
             "edit_file": "修改项目文件",
             "write_file": "写入项目文件",
@@ -661,6 +686,8 @@ def issue_handle(db, src, p):
     with transaction(db):
         d = db.execute("SELECT * FROM desks WHERE binding=?", (binding,)).fetchone()
         turn = "t" + sha(ident(p["turn"]))[:18] if src == "codex" else ident(p["turn"])
+        if src == "claude" and not turn.startswith("local-"):
+            turn = "t" + sha(turn)[:18]
         if not d or d["root"] != proj["root"] or d["turn"] != turn or d["closed"]:
             raise Problem("unbound")
         proj = routing.effective(db, d, proj)
@@ -1600,6 +1627,8 @@ def drain(db, client=None, limit=12):
 
 def hooks(source):
     cmd = shlex.join([sys.executable, "-I", str(HERE / "cyberctl"), "hook", source])
+    if source == "claude":
+        return claude.settings(cmd)
     if source == "codex":
         handler = [{"type": "command", "command": cmd, "timeout": 2}]
         return {"hooks": {name: [{"hooks": handler}] for name in HOOKS[source]}}
@@ -1620,10 +1649,15 @@ def install_hook(db, source, root):
     root = Path(root).resolve(strict=True)
     if project(db, str(root))["root"] != str(root):
         raise Problem("unregistered_root")
-    folder = root / (".codex" if source == "codex" else ".agents")
+    if source == "claude":
+        # Keep personal settings, shared project settings and local overrides intact.
+        config = Path(os.getenv("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+        if claude.configured(config) or claude.configured(root / ".claude"):
+            raise Problem("existing_claude_settings_merge_manually")
+    folder = root / {"codex": ".codex", "antigravity": ".agents", "claude": ".claude"}[source]
     folder.mkdir(exist_ok=True, mode=0o700)
     validate_folder(folder)
-    path = restricted(folder / "hooks.json")
+    path = restricted(folder / ("settings.local.json" if source == "claude" else "hooks.json"))
     if path.exists():
         raise Problem("existing_hooks_merge_manually")
     exclusive(path, json.dumps(hooks(source), ensure_ascii=False, indent=2) + "\n")
@@ -1696,7 +1730,8 @@ def main():
             put(db, "hook_error", None)
         except Exception as ex:
             put(db, "hook_error", ex.code if isinstance(ex, Problem) else "invalid_or_busy")
-        print(dump(result))
+        if a.source != "claude":
+            print(dump(result))
         return
     if a.cmd == "register":
         r = register(db, a.root, a.key, a.caption, container=a.container)
@@ -1766,7 +1801,8 @@ if __name__ == "__main__":
         main()
     except Exception as ex:
         if len(sys.argv) > 1 and sys.argv[1] == "hook":
-            print("{}")
+            if sys.argv[2:3] != ["claude"]:
+                print("{}")
         else:
             code = ex.code if isinstance(ex, Problem) else type(ex).__name__
             if len(sys.argv) > 1 and sys.argv[1] == "drain":

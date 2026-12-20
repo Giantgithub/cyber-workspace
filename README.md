@@ -2,6 +2,10 @@
 
 用一座可交互的 3D 办公室查看本机多个 AI 工作线程。点选桌边的人物可以看到它属于哪个项目、当前在做什么、上次活动是什么时候。切换项目可以找到跨工具协作的成员。
 
+> **Claude Code 支持（实验性）**　已实现本地 Hooks 接入、项目识别、独立工位和队列。本机仅使用合成事件测试，尚未用真实 Claude Code 客户端完成端到端验证。详见[接入指南与验证范围](docs/claude-code.md)。
+>
+> **Experimental Claude Code support.** Tested with synthetic hook payloads only. No end-to-end test with a real Claude Code client has been run on the maintainer’s machine.
+
 ![用虚构数据运行的办公室](docs/office.png)
 
 ## 两步启动
@@ -23,18 +27,20 @@ python3 app.py
 python3 cyberctl register "$PWD" workspace "工作台"
 python3 cyberctl hooks codex
 python3 cyberctl hooks antigravity
+python3 cyberctl hooks claude
 ```
 
-最后两条命令只打印安装配置。确认脚本路径和权限后，按需合并进对应客户端的 Hooks 文件。也可以选择运行 `python3 cyberctl install-hook codex "$PWD"` 创建全新的项目配置。如果已有同类文件，程序会停止，保留用户配置。不会修改客户端信任设置。
+最后三条命令只打印安装配置。确认脚本路径和权限后，按需合并进对应客户端的 Hooks 文件。也可以选择运行 `python3 cyberctl install-hook codex "$PWD"` 创建全新的项目配置。如果已有同类文件，程序会停止，保留用户配置。不会修改客户端信任设置。
 
 - Codex 支持项目和用户两个作用域。项目级配置通常在 `.codex/hooks.json`，用户级通常为 `~/.codex/hooks.json`。只选一个作用域，按客户端要求审阅。详见 [Codex Hooks](https://learn.chatgpt.com/docs/hooks)。
 - Antigravity 使用原生回调格式，可合并到 `.agents/hooks.json` 或 `~/.gemini/config/hooks.json`。详见 [Antigravity Hooks](https://antigravity.google/docs/hooks/)。
+- Claude Code 支持生成本机 Hooks 配置，已有设置需保留并合并。使用 Notion 的用户请将两表 source 枚举加入 `claude`。详见 [Claude Code 接入指南](docs/claude-code.md)。
 - 本地模式下 `app.py` 每约两秒消费本机队列。若单独使用上传端，执行 `./cyber-sync drain` 投递一个批次，`python3 cyberctl doctor` 查看积压、告警和回执。应用和钩子应使用同一个 CW_HOME。独立运行时可定时调用 drain，或在 macOS 用 `python3 cyberctl plist` 打印可审查的启动项模板。
 - 只在**受信任的独立程序目录**部署采集器。安装命令会生成绝对路径，移动代码后需重新生成。不要将自己生成的 hooks.json、工程目录和凭据放进公共仓库。
 
 ## 自适应项目识别 · v0.2.0
 
-Codex 和 Antigravity 都可以从同一个上级目录启动。登记多项目工作区后，采集器根据最近的工具路径更新工位归属。未经命名的子项目使用匿名标识，工作目录名不会随推断结果上传。
+Codex、Antigravity 和 Claude Code 都可以从同一个上级目录启动。登记多项目工作区后，采集器根据最近的工具路径更新工位归属。未经命名的子项目使用匿名标识，工作目录名不会随推断结果上传。
 
 ```sh
 python3 cyberctl register "/path/to/projects" studio "工作区" --container
@@ -47,7 +53,7 @@ python3 cyberctl doctor
 ## 最小数据流
 
 ```text
-Codex / Antigravity ── hooks ──► cyberctl ──► 本地 SQLite 队列
+三个本机客户端 ── hooks ──► cyberctl ──► 本地 SQLite 队列
                                                │
                         ┌──────────────────────┼───────────────────┐
                         ▼                      ▼                   ▼

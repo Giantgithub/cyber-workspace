@@ -4,7 +4,7 @@
 
 ## 快速开始
 
-在工作区外的受信任路径安装采集器。以下用三个已经存在的目录作示例。把路径换成自己的，两个客户端需要共享一个本机数据目录。
+在工作区外的受信任路径安装采集器。以下用三个已经存在的目录作示例。把路径换成自己的，不同客户端需要共享一个本机数据目录。
 
 ```sh
 python3 cyberctl register "/path/to/projects" studio "工作区" --container
@@ -12,6 +12,7 @@ python3 cyberctl register "/path/to/projects/client" client "客户端"
 python3 cyberctl register "/path/to/projects/service" service "服务端"
 python3 cyberctl hooks codex
 python3 cyberctl hooks antigravity
+python3 cyberctl hooks claude
 ```
 
 把对应配置合并到客户端后，先在父目录开工。连续两次操作 client，工位归到“客户端”。短暂查看另一个项目不会立即换组。连续三次操作 service，工位转到“服务端”。在浏览器里切到实时工位可以观察变化。重新执行父目录的登记命令并把 `--container` 换成 `--no-container`，可以关闭普通子目录的自动拆分。
@@ -23,6 +24,7 @@ python3 cyberctl hooks antigravity
 | 情况 | 行为 |
 |---|---|
 | Codex | UserPromptSubmit 开工，PostToolUse 采集路径线索。等待、终止、关闭沿用当前归属 |
+| [Claude Code](claude-code.md)（仅模拟） | UserPromptSubmit 开工，PostToolUse 提取文件、笔记本和 Bash 工作目录线索 |
 | Antigravity | PreInvocation 开工，PostToolUse 使用原生 toolCall.args，Stop 保留本轮归属 |
 | 显式登记的子项目 | 选择路径上最具体的已登记根。优先使用用户定义的键和名称 |
 | Git 仓库与工作树 | 识别 .git 目录或普通文件。对多项目根内的目标，优先取最近的 Git 边界 |
@@ -58,4 +60,4 @@ python3 -m unittest discover -s tests
 python3 tests/smoke.py
 ```
 
-第二条会启动临时回环服务，用两种原生事件格式验证从父目录切换到同一个匿名子项目，并断言状态与历史均不含测试目录名。
+第二条会启动临时回环服务，用三种客户端的合成事件验证从父目录切换到同一个匿名子项目，并断言状态与历史均不含测试目录名。

@@ -4,7 +4,7 @@ export type Vec3 = [number, number, number];
 
 export type DeskSlotLayout = {
   slotKey: string;
-  group: "codex" | "antigravity" | "residents" | "independent";
+  group: "codex" | "antigravity" | "claude" | "residents" | "independent";
   kind: "dev_desk" | "conference_seat" | "round_pod";
   label: string;
   role?: string;
@@ -37,6 +37,7 @@ export type OfficeSceneLayout = {
   teamTableLength: number;
   codexSlots: DeskSlotLayout[];
   agSlots: DeskSlotLayout[];
+  claudeSlots: DeskSlotLayout[];
   teamSlots: DeskSlotLayout[];
   indepSlots: DeskSlotLayout[];
   allSlots: DeskSlotLayout[];
@@ -88,7 +89,7 @@ function assignDevColumnSlots(desks: CyberWorkstation[]): { count: number; byInd
 /**
  * Computes exact deterministic 3D world positions for every room, desk, chair,
  * conference seat, circular pod, and collision-free aisle walking path.
- * Dynamically extends southern depth whenever Codex or Antigravity scales > 4 seats.
+ * Dynamically extends southern depth whenever a development group scales > 4 seats.
  */
 export function computeOfficeLayout(
   workstations: CyberWorkstation[],
@@ -97,6 +98,7 @@ export function computeOfficeLayout(
 ): OfficeSceneLayout {
   const codexDesks = stableDeskOrder(workstations.filter(w => w.group === "codex"));
   const agDesks = stableDeskOrder(workstations.filter(w => w.group === "antigravity"));
+  const claudeDesks = stableDeskOrder(workstations.filter(w => w.group === "claude"));
   const teamDesks = workstations.filter(w => w.group === "residents");
   const indepDesks = workstations.filter(w => w.group === "independent");
 
@@ -105,7 +107,8 @@ export function computeOfficeLayout(
   const agAssigned = assignDevColumnSlots(agDesks);
   const codexCount = codexAssigned.count;
   const agCount = agAssigned.count;
-  const devBayCount = Math.max(codexCount, agCount);
+  const claudeAssigned = assignDevColumnSlots(claudeDesks);
+  const devBayCount = Math.max(codexCount, agCount, claudeAssigned.count);
 
   const firstDevZ = -1.35;
   const devPitchZ = 2.42;
@@ -120,55 +123,25 @@ export function computeOfficeLayout(
   const floorCenterZ = (NORTH_Z + southEdgeZ) / 2;
   const entranceZ = southEdgeZ - 0.65;
 
-  // 1. Codex Column: chair sits on West (-X) facing EAST (+X, slightly angled toward +Z camera!)
-  // so the camera sees every developer's adorable face, project uniform, and typing hands!
-  const codexSlots: DeskSlotLayout[] = [];
-  for (let i = 0; i < codexCount; i++) {
-    const z = firstDevZ + i * devPitchZ;
-    const desk = codexAssigned.byIndex.get(i);
-    codexSlots.push({
-      slotKey: `codex-${i}`,
-      group: "codex",
-      kind: "dev_desk",
-      label: `Codex #${i + 1}`,
-      deskPos: [-7.55, 0, z],
-      seatPos: [-8.75, 0, z],
-      seatYaw: Math.PI / 2 - 0.16,
-      lampPos: [-7.42, 0.78, z - 0.64],
-      entryPath: [
-        [-0.55, entranceZ],
-        [-5.85, entranceZ - 0.35],
-        [-5.85, z + 0.95],
-        [-8.75, z + 0.95],
-        [-8.75, z],
-      ],
-      desk,
-    });
-  }
-
-  // 2. Antigravity Column: same clean East-facing layout right beside the central corridor & doors
-  const agSlots: DeskSlotLayout[] = [];
-  for (let i = 0; i < agCount; i++) {
-    const z = firstDevZ + i * devPitchZ;
-    const desk = agAssigned.byIndex.get(i);
-    agSlots.push({
-      slotKey: `ag-${i}`,
-      group: "antigravity",
-      kind: "dev_desk",
-      label: `反重力 #${i + 1}`,
-      deskPos: [-2.65, 0, z],
-      seatPos: [-3.85, 0, z],
-      seatYaw: Math.PI / 2 - 0.16,
-      lampPos: [-2.52, 0.78, z - 0.64],
-      entryPath: [
-        [-0.55, entranceZ],
-        [-0.85, z + 0.95],
-        [-3.85, z + 0.95],
-        [-3.85, z],
-      ],
-      desk,
-    });
-  }
+  // Space three deterministic developer columns between the wall and corridor.
+  const columns = [
+    { key: "codex", group: "codex", label: "Codex", seatX: -9.70, assigned: codexAssigned },
+    { key: "ag", group: "antigravity", label: "反重力", seatX: -6.32, assigned: agAssigned },
+    { key: "claude", group: "claude", label: "Claude Code", seatX: -2.94, assigned: claudeAssigned },
+  ] as const;
+  const [codexSlots, agSlots, claudeSlots] = columns.map(({ key, group, label, seatX, assigned }) =>
+    Array.from({ length: assigned.count }, (_, i): DeskSlotLayout => {
+      const z = firstDevZ + i * devPitchZ;
+      const aisle = seatX + 2.28;
+      return {
+        slotKey: `${key}-${i}`, group, kind: "dev_desk", label: `${label} #${i + 1}`,
+        deskPos: [seatX + 1.2, 0, z], seatPos: [seatX, 0, z], seatYaw: Math.PI / 2 - 0.16,
+        lampPos: [seatX + 1.33, 0.78, z - 0.64],
+        entryPath: [[-0.55,entranceZ],[aisle,entranceZ-0.35],[aisle,z+0.95],[seatX,z+0.95],[seatX,z]],
+        desk: assigned.byIndex.get(i),
+      };
+    }),
+  );
 
   // 3. Secretary Group (常驻助手) — Top-Right Fixed Long Conference Table (CW/1 2.4: 9+ seats, never reshuffles!)
   const teamDeskByRole = new Map<string, CyberWorkstation>();
@@ -339,14 +312,18 @@ export function computeOfficeLayout(
     });
   });
 
-  const allSlots = [...codexSlots, ...agSlots, ...teamSlots, ...indepSlots];
+  const allSlots = [...codexSlots, ...agSlots, ...claudeSlots, ...teamSlots, ...indepSlots];
 
   // Guaranteed-unobstructed architectural zone plaque anchors (zero collision in both Elevated & Iso views)
   const teamBusyCount = teamDesks.filter(d => d.status === "working").length;
   const roomPlaques = [
     { id: "boss", title: "主控室", subtitle: "总控主视角", pos: [-2.35, 0.08, -5.85] as Vec3 },
-    { id: "codex", title: "Codex 组", subtitle: `${codexDesks.length} 在岗`, pos: [-8.1, 0.08, southEdgeZ - 0.52] as Vec3 },
-    { id: "ag", title: "反重力组", subtitle: `${agDesks.length} 在岗`, pos: [-3.25, 0.08, southEdgeZ - 0.52] as Vec3 },
+    ...columns.map(c => ({
+      id: c.key,
+      title: c.label,
+      subtitle: `${c.assigned.byIndex.size} 在岗`,
+      pos: [c.seatX + 0.62, 0.08, southEdgeZ - 0.52] as Vec3,
+    })),
     { id: "team", title: "协作会议室", subtitle: `${effectiveTeamRoster.length} 常驻 · ${teamBusyCount} 忙碌`, pos: [teamTableCenterX + 0.55, 2.88, -6.95] as Vec3 },
     { id: "indep", title: "扩展工位", subtitle: `${indepDesks.length} 在座`, pos: [4.65, 0.08, southEdgeZ - 0.48] as Vec3 },
   ];
@@ -365,6 +342,7 @@ export function computeOfficeLayout(
     teamTableLength,
     codexSlots,
     agSlots,
+    claudeSlots,
     teamSlots,
     indepSlots,
     allSlots,

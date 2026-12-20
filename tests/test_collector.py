@@ -744,6 +744,179 @@ class Tests(unittest.TestCase):
         local.daily()
         self.assertEqual(len(local.store.query_daily_summaries()), 2)
 
+    # Synthetic protocol payloads only. No real Claude Code process is launched.
+    def cc(self, name="UserPromptSubmit", prompt_id="p-1", **extra):
+        return cw.ingest(
+            self.db,
+            "claude",
+            {
+                "session_id": "cc-demo",
+                "hook_event_name": name,
+                "cwd": str(self.root),
+                "prompt_id": prompt_id,
+                "prompt": "DO_NOT_STORE_INPUT",
+                "last_assistant_message": "DO_NOT_STORE_OUTPUT",
+                "transcript_path": "DO_NOT_OPEN",
+                **extra,
+            },
+            self.t + self.count(),
+        )
+
+    def test_claude_standard_turn_and_stale_callbacks(self):
+        self.assertIsNone(self.cc("SessionStart", None))
+        a = self.cc()
+        self.assertEqual((a["source"], a["event"]), ("claude", "start"))
+        self.assertIsNone(self.cc())
+        self.assertEqual(self.cc("PermissionRequest", tool_name="Bash")["event"], "wait")
+        self.assertIsNone(self.cc("PermissionRequest", tool_name="Bash"))
+        self.assertEqual(
+            self.cc("PostToolUse", tool_name="Bash", tool_use_id="tool-1")["event"], "activity"
+        )
+        self.assertIsNone(self.cc("PostToolUse", tool_name="Bash", tool_use_id="tool-1"))
+        self.assertEqual(self.cc("Stop")["status"], "standby")
+        self.assertIsNone(self.cc("Stop"))
+        self.assertIsNone(self.cc("PostToolUse", tool_name="Bash", tool_use_id="late"))
+        b = self.cc(prompt_id="p-2")
+        self.assertEqual(a["stream_id"], b["stream_id"])
+        self.assertNotEqual(a["turn_id"], b["turn_id"])
+        self.assertIsNone(self.cc("Stop", prompt_id="p-1"))
+        self.assertEqual(self.cc("Interrupt", prompt_id="p-2")["event"], "interrupt")
+        self.assertIsNone(self.cc("SessionEnd", None))
+        self.assertNotIn("DO_NOT_", str(list(self.db.iterdump())))
+
+    def test_claude_permission_and_question(self):
+        self.assertIsNone(self.cc("PreToolUse", tool_name="Read"))
+        a = self.cc("PreToolUse", tool_name="AskUserQuestion")
+        self.assertEqual(a["event"], "wait")
+        self.assertIsNone(self.cc())
+        self.assertEqual(
+            self.cc("PostToolUse", tool_name="AskUserQuestion", tool_use_id="q")["status"],
+            "working",
+        )
+        self.assertEqual(self.cc("SessionEnd", None)["event"], "checkout")
+        self.assertIsNone(self.cc("SessionEnd", None))
+
+    def test_claude_no_id_resume_and_child_filter(self):
+        self.assertIsNone(self.cc(agent_id="child", agent_type="worker"))
+        self.assertEqual(self.count(), 0)
+        a = self.cc(prompt_id=None, agent_type="custom-main")
+        self.assertIsNone(self.cc("PostToolUse", None, agent_id="child", tool_name="Read"))
+        self.assertEqual(self.cc("Stop", None)["event"], "turn_end")
+        self.db.close()
+        self.db = cw.setup()
+        self.assertIsNone(self.cc("SessionStart", None, source="resume"))
+        b = self.cc(prompt_id=None)
+        self.assertNotEqual(a["turn_id"], b["turn_id"])
+        self.assertEqual(a["stream_id"], b["stream_id"])
+
+    def test_claude_tool_failure_no_task_result(self):
+        self.cc()
+        err = self.cc("PostToolUseFailure", tool_use_id="f1", error="DO_NOT_STORE_ERROR")
+        self.assertEqual(err["event"], "activity")
+        self.assertIsNone(self.cc("PostToolUseFailure", tool_use_id="f1"))
+        fail = self.cc("StopFailure", error_details="DO_NOT_STORE_DETAILS")
+        self.assertEqual(fail["event"], "interrupt")
+        self.assertIsNone(fail["result"])
+        self.assertNotIn("DO_NOT_", str(list(self.db.iterdump())))
+
+    def test_claude_adaptive_paths_and_task_pin(self):
+        self.collection()
+        a = self.cc(
+            "PostToolUse",
+            tool_name="Edit",
+            tool_use_id="e1",
+            tool_input={
+                "file_path": str(self.root / "known/src/a.py"),
+                "new_string": "DO_NOT_STORE_FILE",
+            },
+        )
+        b = self.cc(
+            "PostToolUse",
+            tool_name="Read",
+            tool_use_id="e2",
+            tool_input={"file_path": str(self.root / "known/src/b.py")},
+            tool_response="DO_NOT_STORE_TOOL",
+        )
+        self.assertEqual(a["stream_id"], b["stream_id"])
+        self.assertEqual(b["project_key"], "known")
+        handle = cw.issue_handle(
+            self.db,
+            "claude",
+            {"session": "cc-demo", "cwd": str(self.root), "turn": "p-1", "task_id": "review"},
+        )
+        for i in range(4):
+            self.cc(
+                "PostToolUse",
+                tool_name="Bash",
+                tool_use_id=f"pin-{i}",
+                tool_input={"command": "cd red && pwd"},
+            )
+        out = cw.submit(
+            self.db,
+            "result",
+            dict(
+                handle=handle["handle"], task_id="review", result="completed", summary="审阅完成。"
+            ),
+        )
+        self.assertIn("event_id", out)
+        self.assertEqual(self.latest(a["stream_id"])["project_key"], "known")
+        self.assertNotIn("DO_NOT_", str(list(self.db.iterdump())))
+
+    def test_claude_generated_command_is_silent_local_and_non_overwriting(self):
+        b = self.p / "bin"
+        b.mkdir()
+        shutil.copy2(SRC / "cyberctl", b / "cyberctl")
+        shutil.copytree(SRC / "cw", b / "cw")
+        ctl = str(b / "cyberctl")
+        env = dict(
+            os.environ, CW_HOME=str(self.p / "collector"), CLAUDE_CONFIG_DIR=str(self.p / "config")
+        )
+
+        def run(*args):
+            return json.loads(subprocess.check_output([ctl, *args], env=env, text=True))
+
+        run("register", str(self.root), "demo", "项目")
+        cfg = run("hooks", "claude")
+        self.assertEqual(set(cfg["hooks"]), set(cw.claude.EVENTS))
+        self.assertEqual(cfg["hooks"]["PreToolUse"][0]["matcher"], "^AskUserQuestion$")
+        run("install-hook", "claude", str(self.root))
+        path = self.root / ".claude/settings.local.json"
+        self.assertEqual(json.loads(path.read_text()), cfg)
+        existing = path.read_bytes()
+        refused = subprocess.run(
+            [ctl, "install-hook", "claude", str(self.root)], env=env, capture_output=True
+        )
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertEqual(path.read_bytes(), existing)
+        command = shlex.split(cfg["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"])
+        for raw in (
+            json.dumps(
+                {"session_id": "x", "cwd": str(self.root), "hook_event_name": "UserPromptSubmit"}
+            ),
+            "bad-json",
+        ):
+            p = subprocess.run(command, input=raw, env=env, capture_output=True, text=True)
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
+        self.assertEqual(run("doctor")["queue"]["history"]["pending"], 1)
+
+    def test_claude_notion_mock_and_local_lifecycle(self):
+        from cw.engine import Local
+
+        first = self.cc()
+        self.cc("Stop")
+        self.cc("SessionEnd", None)
+        cw.drain(self.db, self.n)
+        self.assertEqual(cw.extract(self.n.rows["state"][0], "state")["source"], "claude")
+        local = Local(self.p / "board.db")
+        for item in self.n.rows["history"]:
+            local.send("history", cw.extract(item, "history"))
+        local.daily()
+        snap = local.snapshot()
+        self.assertEqual(snap["queues"]["claude"][0]["thread_id"], first["stream_id"])
+        self.assertEqual(snap["stats"]["today_completed"], 0)
+        self.assertEqual(local.store.query_daily_summaries()[0]["source"], "claude")
+        self.assertFalse(snap["queues"]["codex"] or snap["queues"]["agent"])
+
     def test_process_hooks_and_locks(self):
         b = self.p / "bin"
         b.mkdir()

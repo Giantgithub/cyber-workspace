@@ -68,6 +68,14 @@ def run():
                     dict(session_id="hello", turn_id="t1", hook_event_name="UserPromptSubmit"),
                 ),
                 ("antigravity", dict(conversationId="world", hookEventName="PreInvocation")),
+                (
+                    "claude",
+                    dict(
+                        session_id="sample-session",
+                        prompt_id="sample-prompt",
+                        hook_event_name="UserPromptSubmit",
+                    ),
+                ),
             ]:
                 command(
                     "cyberctl",
@@ -77,8 +85,8 @@ def run():
                     **remote,
                 )
             result = json.loads(command("cyberctl", "drain", **remote))
-            assert result["queue"]["history"]["acked"] == 2, result
-            assert result["queue"]["state"]["acked"] == 2, result
+            assert result["queue"]["history"]["acked"] == 3, result
+            assert result["queue"]["state"]["acked"] == 3, result
             from datetime import datetime, timezone
 
             event = {
@@ -91,9 +99,9 @@ def run():
             for _ in range(2):
                 command("-m", "extensions.grok", data=event, CW_BOT_ROLE="reviewer", **remote)
             archive = get(api + "/archive")["items"]
-            assert len(archive) == 3 and "IGNORE_TEST_BODY" not in json.dumps(archive)
+            assert len(archive) == 4 and "IGNORE_TEST_BODY" not in json.dumps(archive)
             live = get(api)
-            assert live["stats"]["active_threads"] == 3 and live["stats"]["resident_busy"] == 1
+            assert live["stats"]["active_threads"] == 4 and live["stats"]["resident_busy"] == 1
             assert not (repo / ".cyber-status").exists()
             # Default uploader and app share a local spool without HTTP credentials.
             command("cyberctl", "register", str(repo), "demo", "演示")
@@ -109,12 +117,12 @@ def run():
                 ),
             )
             for _ in range(15):
-                if len(get(api + "/daily")["items"]) == 4:
+                if len(get(api + "/daily")["items"]) == 5:
                     break
                 time.sleep(0.4)
-            assert len(get(api + "/daily")["items"]) == 4
-            assert len(get(api + "/archive")["items"]) == 4
-            # Exercise the same routing policy across both native wire formats.
+            assert len(get(api + "/daily")["items"]) == 5
+            assert len(get(api + "/archive")["items"]) == 5
+            # Exercise the same routing policy using synthetic inputs in all three formats.
             # The folder name must not become a public project key or summary.
             child = repo / "UNPUBLISHED_FIXTURE"
             child.mkdir()
@@ -152,18 +160,49 @@ def run():
                     },
                     **remote,
                 )
+                command(
+                    "cyberctl",
+                    "hook",
+                    "claude",
+                    data={
+                        "session_id": "sample-session",
+                        "cwd": str(repo),
+                        "prompt_id": "sample-prompt",
+                        "hook_event_name": "PostToolUse",
+                        "tool_use_id": f"tool-{i}",
+                        "tool_name": "Read",
+                        "tool_input": {"file_path": str(child / "package.json")},
+                        "tool_response": {"content": "NEVER_EXPORT_TOOL_RESPONSE"},
+                    },
+                    **remote,
+                )
             queue = json.loads(command("cyberctl", "drain", **remote))
             assert not queue["issues"], queue
             snapshot = get(api)
             inferred = [d for d in snapshot["workstations"] if d["project_key"].startswith("auto-")]
-            assert len(inferred) == 2 and {d["source"] for d in inferred} == {
+            assert len(inferred) == 3 and {d["source"] for d in inferred} == {
                 "codex",
                 "antigravity",
+                "claude",
             }
             assert len({d["project_key"] for d in inferred}) == 1
             assert "UNPUBLISHED_FIXTURE" not in json.dumps([snapshot, get(api + "/archive")])
+            assert "NEVER_EXPORT_TOOL_RESPONSE" not in json.dumps([snapshot, get(api + "/archive")])
+            command(
+                "cyberctl",
+                "hook",
+                "claude",
+                data={
+                    "session_id": "sample-session",
+                    "cwd": str(repo),
+                    "hook_event_name": "SessionEnd",
+                },
+                **remote,
+            )
+            command("cyberctl", "drain", **remote)
+            assert get(api)["queues"]["claude"][0]["source"] == "claude"
             print(
-                "PASS: isolated demo, local delivery, authenticated HTTP, duplicate retry, Grok bridge, daily roll-up, adaptive project routing for both clients"
+                "PASS: isolated demo, local delivery, authenticated HTTP, duplicate retry, Grok bridge, daily roll-up, adaptive project routing for three simulated clients"
             )
         finally:
             stop.set()

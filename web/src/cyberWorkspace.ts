@@ -35,6 +35,7 @@ export type WorkspaceDiff = {
 export type SandboxAction =
   | "spawn_codex"
   | "spawn_antigravity"
+  | "spawn_claude"
   | "spawn_flexible"
   | "trigger_wait"
   | "complete_checkout"
@@ -82,11 +83,12 @@ export function diffWorkspaceSnapshots(
 
   const prevDeskMap = new Map(prev.workstations.map(w => [workstationStableKey(w), w]));
   const nextDeskMap = new Map(next.workstations.map(w => [workstationStableKey(w), w]));
-  const nextQueueAll = [...next.queues.codex, ...next.queues.antigravity, ...next.queues.agent];
+  const nextQueueAll = [...next.queues.codex, ...next.queues.antigravity, ...next.queues.claude, ...next.queues.agent];
   const nextQueueMap = new Map(nextQueueAll.map(w => [w.thread_id, w]));
   const prevQueueIds = new Set([
     ...prev.queues.codex.map(w => w.thread_id),
     ...prev.queues.antigravity.map(w => w.thread_id),
+    ...prev.queues.claude.map(w => w.thread_id),
     ...prev.queues.agent.map(w => w.thread_id),
   ]);
 
@@ -309,6 +311,7 @@ function recomputeStats(snapshot: CyberWorkspaceSnapshot): CyberWorkspaceSnapsho
   const allQueues = [
     ...snapshot.queues.codex,
     ...snapshot.queues.antigravity,
+    ...snapshot.queues.claude,
     ...snapshot.queues.agent,
   ];
   const activeThreads = snapshot.workstations.filter(w => w.status === "working").length;
@@ -404,9 +407,10 @@ export function applySandboxAction(
     color: "#2979C5",
   };
 
-  if (action === "spawn_codex" || action === "spawn_antigravity" || action === "spawn_flexible") {
+  if (action === "spawn_codex" || action === "spawn_antigravity" || action === "spawn_claude" || action === "spawn_flexible") {
     const isCodex = action === "spawn_codex";
     const isAg = action === "spawn_antigravity";
+    const isClaude = action === "spawn_claude";
     const summaries = [
       `正在核对 ${pickProject.display_name} 的边界条件与回归脚本。`,
       `生成 ${pickProject.display_name} 新一轮性能对比表。`,
@@ -414,8 +418,8 @@ export function applySandboxAction(
     ];
 
     // Strict mutual exclusion: if a matching archived agent is waiting in the offline queue, revive it!
-    const qKey = isCodex ? "codex" : isAg ? "antigravity" : "agent";
-    const revivalCandidate = isCodex || isAg
+    const qKey = isCodex ? "codex" : isAg ? "antigravity" : isClaude ? "claude" : "agent";
+    const revivalCandidate = isCodex || isAg || isClaude
       ? snapshot.queues[qKey][0]
       : snapshot.queues.agent.find(q => q.group === "independent");
 
@@ -458,6 +462,7 @@ export function applySandboxAction(
         ...snapshot.workstations.map(w => w.name),
         ...snapshot.queues.codex.map(w => w.name),
         ...snapshot.queues.antigravity.map(w => w.name),
+        ...snapshot.queues.claude.map(w => w.name),
         ...snapshot.queues.agent.map(w => w.name),
       ]);
       let num = 1;
@@ -466,23 +471,23 @@ export function applySandboxAction(
           ? `Codex ${String(n).padStart(2, "0")}`
           : isAg
             ? `Antigravity ${String(n).padStart(2, "0")}`
-            : `扩展代理 #${n}`;
+            : isClaude ? `Claude Code ${String(n).padStart(2, "0")}` : `扩展代理 #${n}`;
       while (allKnownNames.has(formatName(num))) num += 1;
 
       const streamId = isCodex
         ? `codex.sim.s${simCounter}`
         : isAg
           ? `antigravity.sim.a${simCounter}`
-          : `work.flex.f${simCounter}`;
+          : isClaude ? `claude.sim.c${simCounter}` : `work.flex.f${simCounter}`;
       desk = {
         thread_id: streamId,
         seq: 1,
         event_id: `${streamId}:1`,
         name: formatName(num),
-        group: isCodex ? "codex" : isAg ? "antigravity" : "independent",
-        group_label: isCodex ? "Codex 组" : isAg ? "反重力组" : "扩展工位",
-        source: isCodex ? "codex" : isAg ? "antigravity" : "work",
-        seat_id: isCodex || isAg ? null : `flex-${simCounter}`,
+        group: isCodex ? "codex" : isAg ? "antigravity" : isClaude ? "claude" : "independent",
+        group_label: isCodex ? "Codex 组" : isAg ? "反重力组" : isClaude ? "Claude Code" : "扩展工位",
+        source: isCodex ? "codex" : isAg ? "antigravity" : isClaude ? "claude" : "work",
+        seat_id: isCodex || isAg || isClaude ? null : `flex-${simCounter}`,
         registered: true,
         project_key: pickProject.project_key,
         project_name: pickProject.display_name,
@@ -606,7 +611,7 @@ export function applySandboxAction(
       age_seconds: isTimeout ? 1860 : 5,
     };
 
-    const qKey = target.source === "codex" ? "codex" : target.source === "antigravity" ? "antigravity" : "agent";
+    const qKey = target.source === "codex" ? "codex" : target.source === "antigravity" ? "antigravity" : target.source === "claude" ? "claude" : "agent";
     const nextQueues = {
       ...snapshot.queues,
       [qKey]: [offlineDesk, ...snapshot.queues[qKey].filter(q => q.thread_id !== target.thread_id)],

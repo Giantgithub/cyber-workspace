@@ -25,7 +25,7 @@
 }
 ```
 
-`source` 取 codex、antigravity、agent、team、work、dot、runner。agent 用作普通扩展，team 用作名册绑定的固定成员，runner 表示挂在父工位旁边的独立作业。只有 runner 提供 parent_stream。summary_kind 取 explicit、rule 或 fallback。项目、会话和任务标识只使用 ASCII 字母、数字、下划线、点和短横线。工位显示名不超过 32 字，摘要不超过 80 字。
+`source` 取 codex、antigravity、claude、agent、team、work、dot、runner。agent 用作普通扩展，team 用作名册绑定的固定成员，runner 表示挂在父工位旁边的独立作业。只有 runner 提供 parent_stream。summary_kind 取 explicit、rule 或 fallback。项目、会话和任务标识只使用 ASCII 字母、数字、下划线、点和短横线。工位显示名不超过 32 字，摘要不超过 80 字。
 
 | event | status | 含义 |
 |---|---|---|

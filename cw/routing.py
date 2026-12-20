@@ -43,6 +43,7 @@ PATH_KEYS = (
     "file",
     "filePath",
     "file_path",
+    "notebook_path",
     "TargetFile",
     "AbsolutePath",
     "DirectoryPath",
@@ -166,7 +167,7 @@ def classify(db, base, raw, workspace=None):
 def tool_paths(payload, src):
     call = payload.get("toolCall")
     call = call if isinstance(call, dict) else {}
-    inputs = payload.get("tool_input") if src == "codex" else call.get("args")
+    inputs = payload.get("tool_input") if src in ("codex", "claude") else call.get("args")
     args = inputs if isinstance(inputs, dict) else {}
     # Prefer the tool's actual paths over session-level cwd.
     found = False
@@ -175,7 +176,7 @@ def tool_paths(payload, src):
         if isinstance(value, str) and value:
             found = True
             yield value
-    tool = payload.get("tool_name") if src == "codex" else call.get("name")
+    tool = payload.get("tool_name") if src in ("codex", "claude") else call.get("name")
     if not isinstance(tool, str):
         return
     if tool in ("apply_patch", "edit_file", "write_file"):

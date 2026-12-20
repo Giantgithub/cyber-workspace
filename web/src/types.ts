@@ -1,5 +1,5 @@
 export type CyberLight = "red" | "blue" | "grey";
-export type CyberGroupId = "codex" | "antigravity" | "residents" | "independent";
+export type CyberGroupId = "codex" | "antigravity" | "claude" | "residents" | "independent";
 
 export type CyberJob = {
   job_id: string;
@@ -64,7 +64,7 @@ export type CyberWorkstation = {
   name: string;
   group: CyberGroupId;
   group_label: string;
-  source: "codex" | "antigravity" | "team" | "agent" | "dot" | "work" | "runner";
+  source: "codex" | "antigravity" | "claude" | "team" | "agent" | "dot" | "work" | "runner";
   seat_id?: string | null;
   registered: boolean;
   project_key: string;
@@ -172,6 +172,7 @@ export type CyberWorkspaceSnapshot = {
   queues: {
     codex: CyberWorkstation[];
     antigravity: CyberWorkstation[];
+    claude: CyberWorkstation[];
     agent: CyberWorkstation[];
   };
   orphan_runners?: CyberJob[];

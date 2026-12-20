@@ -118,6 +118,7 @@ function avatarGlyph(name: string, source: CyberWorkstation["source"]): string {
     const num = clean.match(/\d+/);
     return num ? `A${num[0]}` : "AG";
   }
+  if (source === "claude") return "CC";
   if (source === "dot") return "DT";
   if (source === "work") return clean.toLowerCase().includes("night") ? "NA" : "WK";
   if (/[\u4e00-\u9fa5]/.test(clean)) return clean.slice(0, 2);
@@ -133,6 +134,7 @@ function summaryKindLabel(kind: CyberWorkstation["summary_kind"]): string {
 function sourceLabel(source: CyberWorkstation["source"]): string {
   switch (source) {
     case "codex": return "Codex";
+    case "claude": return "Claude Code";
     case "antigravity": return "Antigravity";
     case "team": return "常驻助手";
     case "agent": return "Agent";
@@ -750,6 +752,7 @@ export function CyberWorkspace({ active }: { active: boolean }) {
       ...snapshot.workstations,
       ...snapshot.queues.codex,
       ...snapshot.queues.antigravity,
+      ...snapshot.queues.claude,
       ...snapshot.queues.agent,
     ];
     return (
@@ -859,6 +862,7 @@ export function CyberWorkspace({ active }: { active: boolean }) {
           <div className="cw-sandbox-actions">
             <button type="button" onClick={() => runSandbox("spawn_codex")}>+ Codex 上工</button>
             <button type="button" onClick={() => runSandbox("spawn_antigravity")}>+ 反重力上工</button>
+            <button type="button" onClick={() => runSandbox("spawn_claude")}>+ Claude Code 上工</button>
             <button type="button" onClick={() => runSandbox("spawn_flexible")}>+ 扩展代理</button>
             <button type="button" onClick={() => runSandbox("trigger_wait")}>挥手待命</button>
             <button type="button" onClick={() => runSandbox("complete_checkout")}>完工离座</button>
@@ -972,7 +976,7 @@ export function CyberWorkspace({ active }: { active: boolean }) {
               </Suspense>
             </section>
 
-            {/* Lower Section: 3 Mutually Exclusive Horizontal Queues */}
+            {/* Lower Section: Mutually Exclusive Horizontal Queues */}
             <section className="cw-queues-panel pixel-card" aria-label="离线与休眠队列">
               <div className="cw-queues-header">
                 <div>
@@ -996,6 +1000,16 @@ export function CyberWorkspace({ active }: { active: boolean }) {
                   title="Antigravity 队列"
                   subtitle="已签退或超时的反重力线程"
                   items={snapshot.queues.antigravity}
+                  enteringIds={queueEnteredIds}
+                  spotlightProject={spotlightProject}
+                  selectedId={selectedKey}
+                  clientNowMs={clientNowMs}
+                  onSelect={d => setSelectedKey(workstationStableKey(d))}
+                />
+                <QueueLane
+                  title="Claude Code 队列"
+                  subtitle="已签退或超时的 Claude Code 线程"
+                  items={snapshot.queues.claude}
                   enteringIds={queueEnteredIds}
                   spotlightProject={spotlightProject}
                   selectedId={selectedKey}

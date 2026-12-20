@@ -18,6 +18,8 @@ export const api = {
       throw new ApiError(body.detail || response.statusText, response.status);
     }
     const data = await response.json() as import("./types").CyberWorkspaceSnapshot;
+    // Older servers did not include a separate Claude Code queue.
+    data.queues.claude ??= [];
     return { notModified: false, etag: response.headers.get("ETag") || undefined, data };
   },
 };

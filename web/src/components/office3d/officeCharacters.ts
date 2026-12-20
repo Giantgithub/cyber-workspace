@@ -216,7 +216,13 @@ export function createCharacterRig(options: {
   headGroup.add(bangs);
 
   // Role-specific miniature signature headgear/props
-  if (options.source === "codex" || options.seatId === "team.builder") {
+  if (options.source === "claude") {
+    const trim = new THREE.MeshStandardMaterial({ color: 0xd87552, roughness: 0.65 });
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.235, 0.036, 8, 24), trim);
+    band.rotation.x = Math.PI / 2;
+    band.position.y = 0.08;
+    headGroup.add(band);
+  } else if (options.source === "codex" || options.seatId === "team.builder") {
     // Sleek studio white-and-cyan coding headphones
     const band = new THREE.Mesh(new THREE.TorusGeometry(0.285, 0.028, 8, 22, Math.PI), whiteMat);
     band.position.set(0, 0.035, 0);

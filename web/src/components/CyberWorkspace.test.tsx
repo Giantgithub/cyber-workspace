@@ -114,6 +114,7 @@ function sampleSnapshot(): CyberWorkspaceSnapshot {
         arrival_id: null, project_path: null, resume_note: "可在原分支续跑", jobs: [], has_active_job: false,
       }],
       antigravity: [],
+      claude: [],
       agent: [],
     },
     stats: {
@@ -246,7 +247,7 @@ test("shows readable 503 state in live mode and switches cleanly to interactive 
   // Switch to sandbox demo mode
   fireEvent.click(screen.getByRole("button", { name: /进入沙盒演练预览 2\.5D 大屏/ }));
 
-  // Verify T13 elements: >3 Codex desks, Boss Office, Team table with 协调员, Dot, 3 queues, stats without quota
+  // Verify T13 elements: >3 Codex desks, Boss Office, Team table with 协调员, Dot, 4 queues, stats without quota
   expect(await screen.findByText("主控室")).toBeInTheDocument();
   expect(screen.getByText("Codex 04")).toBeInTheDocument();
   expect(screen.getByText("协调员")).toBeInTheDocument();
@@ -254,6 +255,7 @@ test("shows readable 503 state in live mode and switches cleanly to interactive 
   expect(screen.getByText("Dot")).toBeInTheDocument();
   expect(screen.getByText("Codex 队列")).toBeInTheDocument();
   expect(screen.getByText("Antigravity 队列")).toBeInTheDocument();
+  expect(screen.getByText("Claude Code 队列")).toBeInTheDocument();
   expect(screen.getByText("Agent 队列")).toBeInTheDocument();
   expect(screen.queryByText(/额度/)).not.toBeInTheDocument();
 
@@ -389,4 +391,26 @@ test("CW/1 2.4: client-side per-minute relative time, resident zero walk-in/out,
   }
   expect(l10.teamSlots[9].slotKey).toBe("role:scribe");
   expect(l10.teamTableLength).toBeGreaterThan(l9.teamTableLength);
+});
+
+test("Claude Code sandbox has its own developer desks, queue, and stable revival identity", () => {
+  const s = sampleSnapshot();
+  s.stats.by_group.push({ group: "claude", label: "Claude Code", active: 0, standby: 0, offline: 0, completed_today: 0, completed_week: 0 });
+  const added = applySandboxAction(s, "spawn_claude");
+  const desk = added.workstations.find(d => d.source === "claude")!;
+  expect(desk.group).toBe("claude");
+  expect(desk.name).toMatch(/^Claude Code /);
+  const layout=computeOfficeLayout(added.workstations,added.roster.team,added.roster.independent);
+  expect(layout.claudeSlots[0].desk?.thread_id).toBe(desk.thread_id);
+  expect(new Set(layout.allSlots.map(t => t.slotKey)).size).toBe(layout.allSlots.length);
+  expect(new Set([layout.codexSlots[0], layout.agSlots[0], layout.claudeSlots[0]].map(t=>t.deskPos[0])).size).toBe(3);
+  const solo = { ...added,workstations:[desk] };
+  const exited = applySandboxAction(solo,"simulate_timeout");
+  expect(exited.queues.claude[0].thread_id).toBe(desk.thread_id);
+  expect(exited.queues.agent.some(d=>d.thread_id===desk.thread_id)).toBe(false);
+  expect(exited.stats.by_group.find(g=>g.group==="claude")?.offline).toBe(1);
+  const revived=applySandboxAction(exited,"spawn_claude");
+  expect(revived.workstations[0].thread_id).toBe(desk.thread_id);
+  expect(revived.queues.claude).toHaveLength(0);
+  expect(revived.stats.by_group.find(g=>g.group==="claude")?.active).toBe(1);
 });

@@ -45,7 +45,7 @@ DATA_DELAY_SECONDS = 90
 SINGLE_SIDE_GAP_SECONDS = 5 * 60
 PROJECT_DICT_VERSION = "1"
 
-VALID_SOURCES = ("codex", "antigravity", "agent", "team", "dot", "work", "runner")
+VALID_SOURCES = ("codex", "antigravity", "claude", "agent", "team", "dot", "work", "runner")
 VALID_EVENTS = (
     "start",
     "activity",
@@ -133,6 +133,7 @@ INDEPENDENT_ROSTER = ()
 GROUP_META: tuple[dict[str, str], ...] = (
     {"group": "codex", "label": "Codex 组"},
     {"group": "antigravity", "label": "反重力组"},
+    {"group": "claude", "label": "Claude Code"},
     {"group": "residents", "label": "常驻团队"},
     {"group": "independent", "label": "扩展工位"},
 )
@@ -433,8 +434,8 @@ def compute_effective_state(
 def source_to_group(source: str) -> str:
     if source == "codex":
         return "codex"
-    if source == "antigravity":
-        return "antigravity"
+    if source in ("antigravity","claude"):
+        return source
     if source == "team":
         return "residents"
     return "independent"
@@ -443,8 +444,8 @@ def source_to_group(source: str) -> str:
 def source_to_queue(source: str) -> str:
     if source == "codex":
         return "codex"
-    if source == "antigravity":
-        return "antigravity"
+    if source in ("antigravity","claude"):
+        return source
     return "agent"
 
 
@@ -2839,7 +2840,7 @@ class CyberWorkspaceStore:
 
         dynamic_workstations: list[dict[str, Any]] = []
         resident_workstations: list[dict[str, Any]] = []
-        queues: dict[str, list[dict[str, Any]]] = {"codex": [], "antigravity": [], "agent": []}
+        queues: dict[str, list[dict[str, Any]]] = {"codex": [], "antigravity": [], "claude": [], "agent": []}
 
         # Tracking stats
         group_stats: dict[str, dict[str, Any]] = {
@@ -2941,7 +2942,7 @@ class CyberWorkspaceStore:
             )
 
             # CW/1 Section C: unregistered bot displays grey placeholder and is NOT counted as active
-            counts_as_active = registered or source in {"codex", "antigravity"}
+            counts_as_active = registered or source in {"codex", "antigravity","claude"}
             effective_status = eff["effective_status"] if counts_as_active else "offline"
             light = eff["light"] if counts_as_active else "grey"
             reason = eff["reason"] if counts_as_active else "unregistered_bot"
