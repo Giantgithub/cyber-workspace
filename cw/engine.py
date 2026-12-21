@@ -85,9 +85,9 @@ class Local:
                 clear_dirty_if_unchanged=True,
             )
 
-    def snapshot(self, mode="live"):
+    def snapshot(self, mode="live", *, evidence=None):
         # A direct local read is fresh. Source age still comes from each worker.
-        snap = self.store.build_snapshot(configured=False, mode=mode)
+        snap = self.store.build_snapshot(configured=False, mode=mode, evidence=evidence)
         snap["sync"].update(
             configured=True,
             state_ok_at=snap["server_time"],

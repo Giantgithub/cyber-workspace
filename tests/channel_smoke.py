@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -77,6 +78,31 @@ def run():
             api("workers", "", 401)
             api("workers", device_token, 403)
             assert api("workers", read)["items"][0]["event"] == "start"
+
+            def observation(kind, **options):
+                cli(
+                    "observe",
+                    "--stdin",
+                    payload=dict(
+                        kind=kind, event_id=source["event_id"], turn_id=source["turn_id"], **options
+                    ),
+                )
+                cli("channel", "--once")
+                return api("workers", read)["items"][0]
+
+            source = api("workers", read)["items"][0]
+            assert (
+                observation("sleeping", wake_at=time.time() + 1800)["reason"] == "scheduled_sleep"
+            )
+            if "--http-only" not in sys.argv:
+                ws = bridge.websocket_server(server.channel, 0)
+                threading.Thread(target=ws.serve_forever, daemon=True).start()
+                env["CW_CHANNEL_URL"] = "ws://127.0.0.1:" + str(ws.socket.getsockname()[1])
+            resumed = observation("resumed")
+            assert (
+                resumed["reason"] == "observed_running"
+                and resumed["event_id"] == source["event_id"]
+            )
             cli(
                 "agent-event",
                 "--stdin",
@@ -88,10 +114,6 @@ def run():
                     tool_output="private",
                 ),
             )
-            if "--http-only" not in sys.argv:
-                ws = bridge.websocket_server(server.channel, 0)
-                threading.Thread(target=ws.serve_forever, daemon=True).start()
-                env["CW_CHANNEL_URL"] = "ws://127.0.0.1:" + str(ws.socket.getsockname()[1])
             cli("channel", "--once")
             w = api("workers", read)["items"][0]
             assert "测试回复" not in str(w) and w["latest_reply_id"] == w["event_id"]

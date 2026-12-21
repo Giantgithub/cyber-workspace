@@ -208,10 +208,11 @@ test("diffWorkspaceSnapshots never animates cold load and only triggers arrival 
   expect(layoutAfterCheckout.codexSlots[0]?.desk).toBeUndefined();
   expect(layoutAfterCheckout.codexSlots[1]?.desk?.name).toBe("Codex 02");
 
-  // Timeout -> departure ghost + queue enter + completedDelta=0
+  // Missing evidence is neither a departure nor a completion.
   const s4 = applySandboxAction(s3, "simulate_timeout");
   const d4 = diffWorkspaceSnapshots(s3, s4, seen);
-  expect(d4.departedGhosts.length).toBe(1);
+  expect(d4.departedGhosts).toHaveLength(0);
+  expect(s4.workstations.some(w=>w.reason==="progress_unverified")).toBe(true);
   expect(d4.completedDelta).toBe(0);
 });
 
@@ -405,7 +406,10 @@ test("Claude Code sandbox has its own developer desks, queue, and stable revival
   expect(new Set(layout.allSlots.map(t => t.slotKey)).size).toBe(layout.allSlots.length);
   expect(new Set([layout.codexSlots[0], layout.agSlots[0], layout.claudeSlots[0]].map(t=>t.deskPos[0])).size).toBe(3);
   const solo = { ...added,workstations:[desk] };
-  const exited = applySandboxAction(solo,"simulate_timeout");
+  const quiet=applySandboxAction(solo,"simulate_timeout");
+  expect(quiet.queues.claude).toHaveLength(0);
+  expect(quiet.workstations[0].reason).toBe("progress_unverified");
+  const exited = applySandboxAction(quiet,"complete_checkout");
   expect(exited.queues.claude[0].thread_id).toBe(desk.thread_id);
   expect(exited.queues.agent.some(d=>d.thread_id===desk.thread_id)).toBe(false);
   expect(exited.stats.by_group.find(g=>g.group==="claude")?.offline).toBe(1);
@@ -413,4 +417,22 @@ test("Claude Code sandbox has its own developer desks, queue, and stable revival
   expect(revived.workstations[0].thread_id).toBe(desk.thread_id);
   expect(revived.queues.claude).toHaveLength(0);
   expect(revived.stats.by_group.find(g=>g.group==="claude")?.active).toBe(1);
+});
+
+test("a scheduled rest keeps the background job active and doesn't fabricate activity",()=>{
+  const data=sampleSnapshot();
+  const running=applySandboxAction(data,"simulate_running");
+  const sleep=applySandboxAction(running,"schedule_sleep");
+  const desk=sleep.workstations.find(w=>w.reason==="scheduled_sleep")!;
+  expect(desk.has_active_job).toBe(true);
+  expect(desk.explicit_wait).toBe(false);
+  expect(sleep.stats.active_threads).toBe(running.stats.active_threads-1);
+  expect(desk.event_id).toBe(data.workstations.find(w=>w.thread_id===desk.thread_id)?.event_id);
+  const late=applySandboxAction(sleep,"wake_late");
+  expect(late.workstations.find(w=>w.thread_id===desk.thread_id)?.reason).toBe("wake_unverified");
+  expect(late.stats.waiting_threads).toBe(sleep.stats.waiting_threads);
+  const resumed=applySandboxAction(late,"resume_turn");
+  expect(resumed.workstations.find(w=>w.thread_id===desk.thread_id)?.status).toBe("working");
+  expect(resumed.stats.today_completed).toBe(data.stats.today_completed);
+  expect(resumed.recent_events).toEqual(data.recent_events);
 });

@@ -148,9 +148,10 @@ class Tests(unittest.TestCase):
         self.assertEqual(cw.recover_metadata(self.db, meta, t, self.t), "registered")
         self.assertEqual(cw.recover_metadata(self.db, meta, t, self.t + 500), "present")
         e = [json.loads(r[0]) for r in self.db.execute("select payload from events order by seq")]
-        self.assertEqual([x["event"] for x in e], ["start", "wait"])
+        self.assertEqual([x["event"] for x in e], ["start"])
         self.assertEqual(e[0]["at"], cw.stamp(t["startedAt"]))
-        self.assertFalse(e[1]["task_id"] or e[1]["result"])
+        self.assertFalse(e[0]["task_id"] or e[0]["result"])
+        self.assertEqual(e[0]["status"],"working")
         self.assertEqual(
             cw.recover_metadata(
                 self.db,
@@ -160,7 +161,7 @@ class Tests(unittest.TestCase):
             ),
             "closed",
         )
-        self.assertEqual(self.count(), 3)
+        self.assertEqual(self.count(), 2)
         self.assertEqual(self.db.execute("SELECT phase FROM desks").fetchone()[0], "standby")
 
     def test_skip_ended_unconfirmed(self):
@@ -185,10 +186,10 @@ class Tests(unittest.TestCase):
         )
         self.cx("Stop", turn=t["id"], session=meta["session"], dt=2)
         self.assertEqual(cw.recover_metadata(self.db, meta, t, self.t + 3), "present")
-        self.assertEqual(self.count(), 4)
+        self.assertEqual(self.count(), 3)
         self.cx(turn="new-id", session=meta["session"], dt=4)
         self.assertEqual(cw.recover_metadata(self.db, meta, t, self.t + 5), "older")
-        self.assertEqual(self.count(), 5)
+        self.assertEqual(self.count(), 4)
 
     def test_metadata_only_discovery(self):
         def serve(action, args, idx):

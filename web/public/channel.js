@@ -28,6 +28,19 @@ function clearReply() {
   $("body").textContent=""; $("reply").hidden=$("past").hidden=true; before=null;
   $("show").textContent=tr("查看最近回复","Latest reply");
 }
+function phaseInfo(w){
+  const special={
+    confirmed_running:[tr("持续运行","Still running"),"working"],
+    observed_running:[tr("工作中","Working"),"working"],
+    scheduled_sleep:[tr("计划休眠","Sleeping"),"sleeping"],
+    wake_pending:[tr("等待恢复信号","Awaiting wake"),"sleeping"],
+    wake_unverified:[tr("唤醒待核实","Wake unverified"),"check"],
+    progress_unverified:[tr("状态待核实","Unverified"),"check"],
+    idle_10m:[tr("暂无进度上报","No recent update"),"check"],
+    timeout:[tr("状态待核实","Unverified"),"check"]
+  };
+  return special[w.reason]||[labels()[w.event],w.explicit_wait?"wait":w.effective||w.status];
+}
 function display(w) {
   const changed=selected?.event_id!==w?.event_id || selected?.replies_enabled!==w?.replies_enabled ||
     selected?.latest_reply_id!==w?.latest_reply_id;
@@ -51,13 +64,23 @@ function display(w) {
   };
   $("summary").textContent=english && w.summary_kind!=="explicit"?
     (systemText[w.summary]||w.summary):w.summary;
+  if(w.wake_at||w.reason==="progress_unverified"||w.reason==="idle_10m"){
+    $("summary").textContent=tr("上次上报 · ","Last report · ")+$("summary").textContent;
+  }
+  const date=at=>new Date(at).toLocaleString(tr("zh-CN","en-US"),{hour12:false});
+  const evidence=[phaseInfo(w)[0],w.last_progress_at&&tr("最近进展 · ","Last progress · ")+date(w.last_progress_at),
+    w.last_observed_at&&tr("最近观测 · ","Observed · ")+date(w.last_observed_at),
+    w.wake_at&&tr("计划唤醒 · ","Scheduled wake · ")+date(w.wake_at)];
+  const jobs=rows.filter(j=>j.source==="runner"&&j.parent_stream===w.stream_id&&j.project_key===w.project_key);
+  for(const job of jobs)evidence.push(tr("后台作业 · ","Background job · ")+job.actor+" · "+phaseInfo(job)[0]);
+  $("evidence").textContent=evidence.filter(Boolean).join("\n");
   const unsupported=["unassigned","temporary","multi-project"].includes(w.project_key);
   $("policy").hidden=!owner||unsupported;
   $("policy").textContent=w.server_enabled?tr("关闭项目回复","Disable replies"):tr("开启项目回复","Enable replies");
   $("show").disabled=!w.replies_enabled||!w.latest_reply_id;
   if($("show").disabled) $("show").textContent=w.replies_enabled?tr("暂无可查看的回复","No replies yet"):tr("该项目未开放回复","Replies disabled");
   $("send").hidden=!owner;
-  const valid=!unsupported&&(w.status==="working"||w.event==="turn_end");
+  const valid=!unsupported&&w.source!=="runner"&&!w.wake_at&&(w.status==="working"||w.event==="turn_end");
   $("submit").disabled=$("prompt").disabled=!valid;
   $("mode").textContent=w.status==="working"?tr("补充当前任务","Guide this turn"):tr("下一步指令","Next instruction");
   $("tip").textContent=!valid?tr("该状态暂不接收指令","Cannot send at this stage"):(draftEvent && draftEvent!==w.event_id)?
@@ -79,7 +102,8 @@ function list() {
   for (const w of rows) {
     const b=el("button","","worker"), row=el("span","","row");
     b.setAttribute("aria-pressed",String(selected?.stream_id===w.stream_id));
-    row.append(el("b",w.project_key),el("span",labels()[w.event],"badge "+(w.event==="wait"?"wait":w.status)));
+    const [label,tone]=phaseInfo(w);
+    row.append(el("b",w.project_key),el("span",label,"badge "+tone));
     const online=Date.now()/1000-w.last_seen<15;
     b.append(row,el("span",w.actor,"meta"),el("span",w.device+(online?tr(" · 设备在线"," \u00b7 Online"):tr(" · 设备未连接"," \u00b7 Offline")),"meta"));
     b.onclick=()=>{focus=null;history.replaceState(null,"",location.pathname);error();display(w);list();};
@@ -174,3 +198,5 @@ $("send").onsubmit=async e=>{
 };
 window.addEventListener("pagehide",disconnect);
 setInterval(()=>{ if(!$("desk").hidden && !document.hidden)refresh(); },5000);
+
+document.addEventListener("visibilitychange",()=>{ if(!$("desk").hidden && !document.hidden)refresh() });

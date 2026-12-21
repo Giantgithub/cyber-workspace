@@ -195,7 +195,16 @@ def run(binary):
             newer = cli["read_turns"](rpc, sid, 1, 80)[0]
             assert newer["id"] != tid and newer["status"] == "inProgress"
             tid = newer["id"]
-            submit("steer", callback("UserPromptSubmit"))
+            live_event = callback("UserPromptSubmit")
+            observed = control.observe_loaded(
+                db, cli["transaction"], control.rpc, cli["read_turns"], cli["sha"]
+            )
+            assert observed == 1, "observer missed the active simulated turn"
+            sync()
+            signal = hub.evidence()[live_event["stream_id"]]
+            assert signal["anchor"] == live_event["event_id"] and signal["kind"] == "running"
+            print("read-only host observation confirmed", flush=True)
+            submit("steer", live_event)
             model.release.set()
             wait_for_completed(tid, 90)
             print(

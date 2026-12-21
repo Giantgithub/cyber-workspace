@@ -264,10 +264,31 @@ function devices() {
       'python3 cyberctl register "/absolute/path/to/project" example "Example"\npython3 cyberctl hooks codex\npython3 cyberctl hooks antigravity\npython3 cyberctl hooks claude',
     ),
   );
-  const b = el("a", t("Download the collector and dashboard", "下载采集器和工作台"));
-  b.href = "https://github.com/Giantgithub/cyber-workspace/archive/refs/tags/v0.4.0.zip";
+  const b = el("a", t("Find the matching collector version", "查看采集器版本"));
+  b.href = "https://github.com/Giantgithub/cyber-workspace/tags";
   b.rel = "noreferrer";
   q.append(b);
+  const runtime = panel(
+    t("Long runs and scheduled rest", "长任务和计划休眠"),
+    t(
+      "For read-only checks, use a matching 0.4.1 collector with the optional dependencies and your own CW_CODEX_SOCKET. Run this instead of the regular connection. Only loaded, matching turns are checked.",
+      "只读核查需要配套的 0.4.1 采集器、可选依赖及本人受控的 CW_CODEX_SOCKET。下方命令替代普通配对进程，只核查匹配的已加载轮次。",
+    ),
+  );
+  runtime.append(
+    code(
+      "python3 -m pip install -r requirements-channel.txt\npython3 cyberctl connect " +
+        location.origin +
+        " --observe-codex",
+    ),
+    el(
+      "p",
+      t(
+        "Review the clock-specific PreToolUse hook or report wake times from your scheduler. A missing update cannot establish sleep or completion.",
+        "请审阅针对 clock.sleep 的 PreToolUse 钩子，或由调度器上报唤醒时间。单凭没有进展无法判断休眠或完成。",
+      ),
+    ),
+  );
 }
 function supervisor() {
   const p = panel(

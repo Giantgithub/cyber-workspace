@@ -877,3 +877,31 @@
  .cw-header-title h2{font-size:20px}
  .pv-tools .cw-language select{width:52px}
 }
+
+/* 0.4.1 – task evidence does not replace the project's uniform colour. */
+.pv-sleep { --indicator:#8260c0; --label:#6843a5; }
+.pv-quiet { --indicator:#8c8e96; --label:#61636b; }
+.pv-wake { color:#7251a6; font-size:12px; font-weight:560; }
+.pv-line:has(.pv-wake) .pv-copy { white-space:normal; overflow-wrap:anywhere; }
+.cw-sleep-key { width:8px; height:8px; background:#8260c0; border-radius:50%; }
+.cw-sandbox-actions select { max-width:160px; cursor:pointer; padding:6px 9px; border:1px solid #15151a12; font:550 12px system-ui; background:#f5f5f6; border-radius:19px; }
+.cw-3d-inline-flag.sleeping { background:#7554ae; }
+.cw-3d-inline-flag.monitoring { background:#a35b07; }
+.cw-3d-inline-flag.uncertain { background:#686970; }
+.cw-hover-running { font-size:11px; display:block; margin-block:5px; color:var(--accent-2); }
+.cw-evidence { display:grid; gap:6px; margin:10px 0; font-size:12px; }
+.cw-evidence:empty { display:none; }
+.cw-evidence div { display:flex; gap:10px; flex-wrap:wrap; justify-content:space-between; }
+.cw-evidence div span:first-child { color:var(--muted); }
+.cw-evidence strong { background:#f2eefb; color:#5f4095; font-size:13px; padding:9px 12px; border-radius:12px; }
+@media(max-width:680px) {
+  .cw-sandbox-actions select { min-width:115px }
+  .cw-3d-agent-tag .cw-3d-inline-flag:is(.sleeping,.monitoring,.uncertain) {
+    display:inline-flex; overflow:hidden; width:16px; padding-inline:3px; font-size:0; gap:0
+  }
+  .pv-wake { display:block; }
+}
+.pv-wake,.pv-background{display:inline-block;margin-right:9px;font-weight:550}
+.pv-background{color:#117369;font-size:12px}
+.cw-job-live{display:flex;align-items:center;gap:6px;font-size:13px;color:#117369;margin-top:9px}
+@media(max-width:710px){.pv-line:has(.pv-background) .pv-copy{white-space:normal}.pv-background,.pv-wake{display:block}}

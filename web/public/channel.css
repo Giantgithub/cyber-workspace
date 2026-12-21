@@ -84,3 +84,6 @@ article,textarea,input{background:#f6f6f7;border-color:#ececef;border-radius:16p
   :lang(en) header .row {gap:2px}
   :lang(en) .quiet {font-size:12px}
 }
+.badge.sleeping{background:#f0eafb;color:#5b388d}
+.badge.check{background:#fff2db;color:#865109}
+#evidence {white-space:pre-line;line-height:1.85;font-variant-numeric:tabular-nums}

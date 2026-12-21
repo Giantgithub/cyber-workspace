@@ -1,7 +1,8 @@
 import type { CyberWorkspaceSnapshot } from "./types";
 import { tr } from "./locale";
 
-export interface Process {
+import { runtimeLabel, type Evidence } from "./presence";
+export interface Process extends Evidence {
   stream_id: string;
   event_id: string;
   project_key: string;
@@ -9,6 +10,7 @@ export interface Process {
   actor: string;
   role_id?: string | null;
   role_name?: string | null;
+  parent_stream?: string | null;
   seq: number;
   event: string;
   at: string;
@@ -32,11 +34,32 @@ export type Milestone = Pick<
   Process,
   "event_id" | "at" | "seq" | "event" | "summary" | "verified" | "result"
 >;
-export type Phase = "wait" | "running" | "done" | "ended" | "paused" | "unverified" | "failed";
+export type Phase =
+  | "sleep"
+  | "quiet"
+  | "wait"
+  | "running"
+  | "done"
+  | "ended"
+  | "paused"
+  | "unverified"
+  | "failed";
 
-export const phases: Phase[] = ["wait", "running", "paused", "unverified", "failed", "done", "ended"];
+export const phases: Phase[] = [
+  "wait",
+  "running",
+  "sleep",
+  "quiet",
+  "paused",
+  "unverified",
+  "failed",
+  "done",
+  "ended",
+];
 export function stateLabel(state: Phase) {
   return {
+    sleep: tr("计划休眠", "Sleeping"),
+    quiet: tr("暂无进度上报", "No recent update"),
     running: tr("进行中", "Running"),
     wait: tr("等你确认", "Needs input"),
     done: tr("已完成", "Completed"),
@@ -53,12 +76,18 @@ export function phase(p: Process): Phase {
   }
   if (p.event === "turn_end" || p.event === "checkout") return "ended";
   if (p.event === "interrupt") return "failed";
-  if (!p.current || p.effective === "offline") return "paused";
+  if (!p.current) return "paused";
+  if (["wake_unverified", "progress_unverified", "timeout"].includes(p.reason)) return "unverified";
+  if (p.reason === "scheduled_sleep" || p.reason === "wake_pending") return "sleep";
+  if (p.reason === "idle_10m") return "quiet";
+  if (p.reason === "confirmed_running" || p.reason === "observed_running") return "running";
+  if (p.effective === "offline") return "paused";
   if (p.event === "wait") return "wait";
   return p.effective === "working" ? "running" : "paused";
 }
 export function stateText(p: Process) {
   const code = phase(p);
+  if (p.current && runtimeLabel(p.reason)) return runtimeLabel(p.reason);
   if (code === "failed" && p.event === "interrupt") return tr("已中断", "Interrupted");
   if (code === "failed" && p.result === "cancelled") return tr("已取消", "Cancelled");
   if (code === "ended" && p.event === "turn_end") return tr("本轮结束", "Turn ended");
@@ -92,7 +121,18 @@ export function groupRoles(threads: Process[]) {
 }
 export const newest = (a: Process, b: Process) => Date.parse(b.at) - Date.parse(a.at);
 export function counts(threads: Process[]) {
-  const c = { wait: 0, running: 0, done: 0, ended: 0, paused: 0, failed: 0, unverified: 0, deliveries: 0 };
+  const c = {
+    sleep: 0,
+    quiet: 0,
+    wait: 0,
+    running: 0,
+    done: 0,
+    ended: 0,
+    paused: 0,
+    failed: 0,
+    unverified: 0,
+    deliveries: 0,
+  };
   threads.forEach((item) => {
     c[phase(item)]++;
     c.deliveries += item.completions;
@@ -120,6 +160,11 @@ export function demoProjects(snap: CyberWorkspaceSnapshot): Project[] {
     add({
       project_key: project,
       stream_id: d.thread_id,
+      sleep_since: d.sleep_since,
+      wake_at: d.wake_at,
+      last_observed_at: d.last_observed_at,
+      last_progress_at: d.last_progress_at,
+      device_seen_at: d.device_seen_at,
       event_id: d.event_id,
       source: d.source,
       actor: d.name,
@@ -141,6 +186,7 @@ export function demoProjects(snap: CyberWorkspaceSnapshot): Project[] {
       add({
         project_key: job.project_key,
         stream_id: job.job_id,
+        parent_stream: d.thread_id,
         event_id: job.job_id + ":1",
         actor: job.name,
         source: "runner",

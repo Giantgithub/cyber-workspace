@@ -2,6 +2,8 @@
 
 **English** · [简体中文](README.zh-CN.md) · [Deployment guide](docs/hosting.md) · [Connectors](docs/connectors.md) · [Download v0.4.0](https://github.com/Giantgithub/cyber-workspace/archive/refs/tags/v0.4.0.zip)
 
+> **v0.4.1 preview** · [Long-running jobs and scheduled rest](docs/presence.md). In Demo choose **Long task demo** to try the new states without a model. Use the server and collector from the same preview. The links to the previous release and the public deployment button below still point to the published version.
+
 A self-hosted workspace for AI sessions that started in different tools, projects and weeks. Keep working in your usual client. Open the office to see who needs your attention, or return to a project to find the thread that produced a result.
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2FGiantgithub%2Fcyber-workspace)

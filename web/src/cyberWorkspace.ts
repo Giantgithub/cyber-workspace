@@ -1,3 +1,4 @@
+import {runtimeLabel,wakeLine} from "./presence";
 import { english, tr } from "./locale";
 import type {
   CyberGroupId,
@@ -41,6 +42,7 @@ export type SandboxAction =
   | "trigger_wait"
   | "complete_checkout"
   | "simulate_timeout"
+  | "simulate_running" | "schedule_sleep" | "wake_late" | "resume_turn"
   | "attach_runner";
 
 /** Stable component & 3D actor key: residents strictly key by role_id (CW/1 2.4 Appendix A). */
@@ -244,6 +246,11 @@ export function formatWorkstationCardLines(
   desk: CyberWorkstation,
   nowMs?: number,
 ): { primary: string; secondary: string; timeTooltip: string } {
+  if(!desk.resident && (desk.wake_at || desk.reason==="confirmed_running" || desk.reason==="idle_10m" || desk.reason==="progress_unverified")){
+    const progress=desk.last_progress_at||desk.last_active_at;
+    const recent=progress?tr("最近进展 ","Last progress ")+formatRelativeTimeFromIso(progress,nowMs):"";
+    return {primary:desk.task_summary,secondary:[wakeLine(desk,nowMs)||desk.project_name,recent].filter(Boolean).join(" · "),timeTooltip:formatLocalDateTime(progress)};
+  }
   if (!desk.resident && !desk.card_primary) {
     const rel = desk.last_active_at ? formatRelativeTimeFromIso(desk.last_active_at, nowMs) : formatRelativeAge(desk.age_seconds);
     return {
@@ -287,18 +294,17 @@ export function formatClockStamp(iso?: string | null): string {
 }
 
 export function lightBadgeText(desk: Pick<CyberWorkstation, "light" | "explicit_wait" | "reason">): string {
+  if (runtimeLabel(desk.reason)) return runtimeLabel(desk.reason);
   if (desk.light === "red") return tr("工作中", "Working");
   if (desk.light === "blue") {
     if (desk.explicit_wait) return tr("等你确认", "Needs your input");
-    if (desk.reason === "idle_10m") return tr("暂无新进展", "No recent activity");
     if (desk.reason === "idle_after_interrupt") return tr("上次中断", "Last turn interrupted");
     return tr("待命", "Standby");
   }
-  if (desk.reason === "progress_unverified" || desk.reason === "upstream_degraded") return tr("进度待核实", "Unverified");
+  if (desk.reason === "upstream_degraded") return tr("进度待核实", "Unverified");
   if (desk.reason === "not_connected") return tr("未接入", "Disconnected");
   if (desk.reason === "service_paused") return tr("暂停服务", "Paused");
-  if (desk.reason === "timeout") return tr("超时离线", "Timed out");
-  if (desk.reason === "task_result") return tr("已完工", "Done");
+  if (desk.reason === "task_result") return tr("已上报结果", "Result reported");
   if (desk.reason === "unregistered_bot") return tr("未登记", "Unregistered");
   return tr("已签退", "Signed out");
 }
@@ -376,6 +382,8 @@ function recomputeStats(snapshot: CyberWorkspaceSnapshot): CyberWorkspaceSnapsho
       active_threads: activeThreads,
       standby_threads: standbyThreads,
       waiting_threads: waitingThreads,
+      sleeping_threads: snapshot.workstations.filter(w=>w.reason==="scheduled_sleep"||w.reason==="wake_pending").length,
+      unverified_threads:snapshot.workstations.filter(w=>w.reason==="progress_unverified"||w.reason==="wake_unverified").length,
       resident_total: residentTotal,
       resident_busy: residentBusy,
       resident_waiting: residentWaiting,
@@ -403,6 +411,27 @@ export function applySandboxAction(
     color: "#2979C5",
   };
 
+  if(action==="simulate_running"||action==="schedule_sleep"||action==="wake_late"||action==="resume_turn"||action==="simulate_timeout"){
+    const seats=snapshot.workstations.filter(w=>!w.resident&&!w.explicit_wait&&w.event!=="turn_end");
+    const target=((action==="resume_turn"||action==="wake_late")?seats.find(w=>w.wake_at):undefined)
+      ||seats.find(w=>w.has_active_job)||seats[0];
+    if(!target)return snapshot;
+    const reason=action==="schedule_sleep"?"scheduled_sleep":action==="wake_late"?"wake_unverified":
+      action==="simulate_timeout"?"progress_unverified":"confirmed_running";
+    const sleep=action==="schedule_sleep"||action==="wake_late";
+    const known=reason==="confirmed_running";
+    const ago=(mins:number)=>new Date(now.getTime()-mins*60000).toISOString();
+    const updated:CyberWorkstation={...target,
+      status:known?"working":"standby",reported_status:"working",
+      light:known?"red":reason==="scheduled_sleep"?"blue":"grey",
+      reason,reason_label:runtimeLabel(reason),explicit_wait:false,
+      last_progress_at:ago(60),last_active_at:ago(60),age_seconds:3600,
+      last_observed_at:known?iso:sleep?ago(action==="wake_late"?36:1):ago(5),device_seen_at:iso,
+      sleep_since:sleep?ago(action==="wake_late"?36:1):null,
+      wake_at:sleep?ago(action==="wake_late"?6:-29):null,
+    };
+    return recomputeStats({...snapshot,server_time:iso,workstations:snapshot.workstations.map(d=>d===target?updated:d)});
+  }
   if (action === "spawn_codex" || action === "spawn_antigravity" || action === "spawn_claude" || action === "spawn_flexible") {
     const isCodex = action === "spawn_codex";
     const isAg = action === "spawn_antigravity";
@@ -581,8 +610,7 @@ export function applySandboxAction(
     return recomputeStats(next);
   }
 
-  if (action === "complete_checkout" || action === "simulate_timeout") {
-    const isTimeout = action === "simulate_timeout";
+  if (action === "complete_checkout") {
     // Dynamic desks only: fixed Team residents NEVER leave the conference table!
     const target =
       snapshot.workstations.find(w => !w.resident && w.status === "working")
@@ -593,18 +621,16 @@ export function applySandboxAction(
       seq: target.seq + 1,
       event_id: `${target.thread_id}:${target.seq + 1}`,
       status: "offline",
-      reported_status: isTimeout ? "working" : "offline",
-      event: isTimeout ? "activity" : "task_result",
+      reported_status: "offline",
+      event: "task_result",
       light: "grey",
-      reason: isTimeout ? "timeout" : "task_result",
-      reason_label: isTimeout ? tr("30 分钟无新证据（超时离线）", "Inactive for 30 minutes") : tr("提交结论并签退", "Submitted and signed out"),
+      reason: "task_result",
+      reason_label: tr("提交结论并签退", "Submitted and signed out"),
       explicit_wait: false,
-      result: isTimeout ? null : "completed",
-      task_summary: isTimeout
-        ? target.task_summary
-        : (english ? `Finished work on ${target.project_name} and signed out.` : `已完成 ${target.project_name} 本轮交付并提交签退。`),
+      result: "completed",wake_at:null,sleep_since:null,last_progress_at:iso,last_observed_at:null,
+      task_summary: (english ? `Finished work on ${target.project_name} and signed out.` : `已完成 ${target.project_name} 本轮交付并提交签退。`),
       last_active_at: iso,
-      age_seconds: isTimeout ? 1860 : 5,
+      age_seconds: 5,
     };
 
     const qKey = target.source === "codex" ? "codex" : target.source === "antigravity" ? "antigravity" : target.source === "claude" ? "claude" : "agent";
@@ -614,12 +640,12 @@ export function applySandboxAction(
     };
 
     const nextByProject = snapshot.stats.by_project.map(p =>
-      !isTimeout && p.project_key === target.project_key
+      p.project_key === target.project_key
         ? { ...p, completed_today: p.completed_today + 1, completed_week: p.completed_week + 1 }
         : p,
     );
     const nextByGroup = snapshot.stats.by_group.map(g =>
-      !isTimeout && g.group === target.group
+      g.group === target.group
         ? { ...g, completed_today: g.completed_today + 1, completed_week: g.completed_week + 1 }
         : g,
     );
@@ -631,8 +657,8 @@ export function applySandboxAction(
       queues: nextQueues,
       stats: {
         ...snapshot.stats,
-        today_completed: snapshot.stats.today_completed + (isTimeout ? 0 : 1),
-        week_completed: snapshot.stats.week_completed + (isTimeout ? 0 : 1),
+        today_completed: snapshot.stats.today_completed + 1,
+        week_completed: snapshot.stats.week_completed + 1,
         by_project: nextByProject,
         by_group: nextByGroup,
       },
@@ -646,7 +672,7 @@ export function applySandboxAction(
           project_key: offlineDesk.project_key,
           project_name: offlineDesk.project_name,
           project_color: offlineDesk.project_color,
-          event: isTimeout ? "checkout" : "task_result",
+          event: "task_result",
           status: "offline",
           at: iso,
           summary: offlineDesk.task_summary,

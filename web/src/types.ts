@@ -1,7 +1,8 @@
+import type { Evidence } from "./presence";
 export type CyberLight = "red" | "blue" | "grey";
 export type CyberGroupId = "codex" | "antigravity" | "claude" | "residents" | "independent";
 
-export type CyberJob = {
+export type CyberJob = Evidence & {
   job_id: string;
   name: string;
   parent_stream?: string | null;
@@ -50,7 +51,7 @@ export type CyberLastTask = {
   event_id?: string | null;
 };
 
-export type CyberWorkstation = {
+export type CyberWorkstation = Evidence & {
   thread_id: string;
   role_id?: string | null;
   resident?: boolean;
@@ -182,6 +183,8 @@ export type CyberWorkspaceSnapshot = {
     active_threads: number;
     standby_threads: number;
     waiting_threads?: number;
+    sleeping_threads?: number;
+    unverified_threads?: number;
     resident_total?: number;
     resident_busy?: number;
     resident_waiting?: number;

@@ -12,6 +12,7 @@ import sqlite3
 import time
 from pathlib import Path
 
+from cw import presence
 from cw.store import ID_PATTERN, _contains_secret, validate_cw_record
 
 PATH = "/api/cyber-workspace/channel/"
@@ -21,7 +22,7 @@ TTL = 600
 KEEP = 7 * 86400
 UNSCOPED = {"unassigned", "temporary", "multi-project"}
 FINAL = ("accepted", "rejected", "uncertain", "expired", "stale")
-SOURCES = ("codex", "antigravity", "claude", "agent")
+SOURCES = ("codex", "antigravity", "claude", "agent", "runner")
 FIELDS = set(
     "v stream_id seq event_id source actor project_key event status at summary "
     "summary_kind turn_id task_id result parent_stream".split()
@@ -105,6 +106,8 @@ def authorize(header, hub=None):
 
 
 def matches(event, mode):
+    if event["source"] == "runner":
+        return False
     if mode == "steer":
         return event["status"] == "working"
     return mode == "next" and event["event"] == "turn_end"
@@ -116,6 +119,7 @@ class Hub:
         from cw import console, supervisor
 
         with self.tx() as db:
+            presence.init(db)
             console.initialize(db)
             supervisor.init(db)
             db.executescript("""
@@ -165,6 +169,10 @@ class Hub:
             for r in db.execute("SELECT project FROM disabled WHERE device IN ('',?)", (device,))
         }
 
+    def evidence(self):
+        with self.tx() as db:
+            return presence.index(db)
+
     def exchange(self, device, data):
         """One acknowledged batch. The transport authenticates device, never trust a body identity."""
         check(data.get("device") == key(device) and data.get("v") == 1, "wrong_device", 403)
@@ -192,6 +200,10 @@ class Hub:
                 check(not err and not sensitive and ev and ev["source"] in SOURCES)
                 stream, project = ev["stream_id"], ev["project_key"]
                 check(stream.startswith(ev["source"] + "." + device + "."), "wrong_device", 403)
+                if ev["source"] == "runner":
+                    check(
+                        ev["parent_stream"].split(".")[1:2] == [device], "wrong_parent_device", 403
+                    )
                 old = db.execute("SELECT * FROM workers WHERE stream=?", (stream,)).fetchone()
                 check(not old or old["device"] == device, "wrong_device", 403)
                 if not old or ev["seq"] > old["seq"]:
@@ -217,6 +229,7 @@ class Hub:
                             "INSERT OR IGNORE INTO replies VALUES(?,?,?,?,?,?,?)",
                             (ev["event_id"], device, project, stream, ev["seq"], stamp, body),
                         )
+            presence.receive(db, device, data.get("observations", []), time.time())
             for receipt in receipts:
                 cid, state = key(receipt["id"]), receipt["state"]
                 check(state in FINAL + ("delivered", "claimed"))
@@ -253,6 +266,7 @@ class Hub:
                 "device": device,
                 "batch": key(data["batch"]),
                 "commands": messages,
+                "presence_v": 1,
                 "disabled": sorted(self.disabled(db, "")),
             }
 
@@ -276,6 +290,8 @@ class Hub:
             if op == "workers":
                 out = []
                 server_off = self.disabled(db, "")
+                signals = presence.index(db)
+                observed_now = presence.instant(time.time())
                 for (
                     row
                 ) in db.execute("""SELECT w.*,d.seen FROM workers w JOIN devices d USING(device)
@@ -284,6 +300,13 @@ class Hub:
                     if not allowed(project) or doc.get("project_key", project) != project:
                         continue
                     event = json.loads(row["event"])
+                    eff = presence.project(event, observed_now, signals)
+                    event.update(
+                        **presence.public(eff),
+                        reason=eff["reason"],
+                        effective=eff["effective_status"],
+                        explicit_wait=eff["explicit_wait"],
+                    )
                     enabled = project not in self.disabled(db, row["device"]) | UNSCOPED
                     latest = db.execute(
                         """SELECT eid FROM replies WHERE stream=? AND project=?
@@ -300,7 +323,7 @@ class Hub:
                             latest_reply_id=latest[0] if latest and enabled else None,
                         )
                     )
-                return {"items": out, "can_control": write, "version": "0.4.0"}
+                return {"items": out, "can_control": write, "version": "0.4.1"}
             project = key(doc["project_key"])
             check(allowed(project), "forbidden", 403)
             if op == "policy":
@@ -362,6 +385,15 @@ class Hub:
         ).fetchone()
         check(row and project not in UNSCOPED, "unknown_target", 409)
         event = json.loads(row["event"])
+        check(
+            not db.execute(
+                """SELECT 1 FROM observations WHERE stream=? AND anchor=?
+            AND kind='sleeping'""",
+                (stream, expected),
+            ).fetchone(),
+            "sleeping",
+            409,
+        )
         check(
             event["event_id"] == expected and event["turn_id"] and matches(event, mode),
             "stale_target",

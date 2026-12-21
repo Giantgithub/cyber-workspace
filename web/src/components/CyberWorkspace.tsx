@@ -1,3 +1,5 @@
+import {EvidenceFacts} from "./EvidenceFacts";
+import {runtimeLabel} from "../presence";
 import { ProjectSpace } from "./ProjectSpace";
 import { Supervisor } from "./Supervisor";
 import { demoProjects, getData, type Project, type Process } from "../projects";
@@ -209,7 +211,7 @@ function UniformAvatar({
 
 function RunnerMiniBadge({ jobs }: { jobs: CyberJob[] }) {
   if (!jobs.length) return null;
-  const activeCount = jobs.filter(j => j.status === "working" || j.status === "standby").length;
+  const activeCount = jobs.filter(j => j.status === "working").length;
   const stale = jobs.some(j => j.stale_progress);
   return (
     <span
@@ -388,7 +390,7 @@ function DeskDetailDrawer({
         <div className="cw-drawer-badges">
           <span className={`cw-status-pill cw-pill-${desk.light}`}>
             <LightDot light={desk.light} explicitWait={desk.explicit_wait} />
-            {desk.reason_label}
+            {runtimeLabel(desk.reason)||desk.reason_label}
           </span>
           {spotlightKey ? (
             <button
@@ -416,8 +418,10 @@ function DeskDetailDrawer({
             <span>{desk.resident ? tr("当前席位视图", "Current seat") : tr("当前工作说明", "Current activity")}</span>
             <small>{summaryKindLabel(desk.summary_kind)}</small>
           </div>
-          <p className="cw-drawer-summary">{cardLines.primary}</p>
-          <p className="cw-drawer-subline" title={cardLines.timeTooltip}>{cardLines.secondary}</p>
+          <p className="cw-drawer-summary">{(!desk.resident && (desk.wake_at || ["idle_10m","progress_unverified"].includes(desk.reason))) ? tr("上次上报 · ","Last report · "):""}{cardLines.primary}</p>
+          {desk.has_active_job && <p className="cw-job-live"><Cpu size={14}/>{tr("后台作业运行中","Background job running")}</p>}
+          <EvidenceFacts data={desk} now={clientNowMs}/>
+          {!desk.wake_at && <p className="cw-drawer-subline" title={cardLines.timeTooltip}>{cardLines.secondary}</p>}
           {desk.task_summary && desk.task_summary !== cardLines.primary && (
             <p className="cw-drawer-raw-summary">{desk.task_summary}</p>
           )}
@@ -555,9 +559,10 @@ function DeskDetailDrawer({
                 <li key={job.job_id} className={`cw-job-row cw-job-${job.light}`}>
                   <div className="cw-job-top">
                     <strong><LightDot light={job.light} />{job.name}</strong>
-                    <span className={job.stale_progress ? "stale" : ""}>{job.reason_label}</span>
+                    <span className={job.stale_progress ? "stale" : ""}>{runtimeLabel(job.reason)||job.reason_label}</span>
                   </div>
                   <p>{job.summary}</p>
+                  <EvidenceFacts data={job} now={clientNowMs}/>
                   <small title={formatLocalDateTime(job.last_active_at)}>
                     {job.job_id} · {formatClockStamp(job.last_active_at)} ({formatRelativeTimeFromIso(job.last_active_at, clientNowMs) || formatRelativeAge(job.age_seconds)})
                   </small>
@@ -962,7 +967,14 @@ export function CyberWorkspace({ active, onLanguage }: { active: boolean; onLang
             <button type="button" onClick={() => runSandbox("spawn_flexible")}>{tr("+ 扩展代理", "+ Agent")}</button>
             <button type="button" onClick={() => runSandbox("trigger_wait")}>{tr("挥手待命", "Request input")}</button>
             <button type="button" onClick={() => runSandbox("complete_checkout")}>{tr("完工离座", "Finish")}</button>
-            <button type="button" onClick={() => runSandbox("simulate_timeout")}>{tr("模拟超时", "Time out")}</button>
+            <select aria-label={tr("长任务演练","Long task demo")} value="" onChange={e=>runSandbox(e.currentTarget.value as SandboxAction)}>
+              <option value="" disabled>{tr("长任务演练","Long task demo")}</option>
+              <option value="simulate_running">{tr("持续运行一小时","Running for an hour")}</option>
+              <option value="schedule_sleep">{tr("计划休眠 30 分钟","Rest for 30 minutes")}</option>
+              <option value="wake_late">{tr("唤醒逾期","Wake overdue")}</option>
+              <option value="resume_turn">{tr("确认恢复","Confirm wake")}</option>
+              <option value="simulate_timeout">{tr("失去运行信号","Observation lost")}</option>
+            </select>
             <button type="button" onClick={() => runSandbox("attach_runner")}>{tr("挂载作业", "Add job")}</button>
             <button
               type="button"
@@ -1009,7 +1021,8 @@ export function CyberWorkspace({ active, onLanguage }: { active: boolean; onLang
           </div>
           <div className="cw-status-legend">
             <span><LightDot light="red" /> {tr("工作中", "Working")}</span>
-            <span><LightDot light="blue" /> {tr("待命", "Standby")}</span>
+            <span><LightDot light="blue" /> {tr("等待与静默", "Waiting or quiet")}</span>
+            <span><i className="cw-sleep-key"/>{tr("计划休眠","Sleeping")}</span>
             <span><LightDot light="grey" /> {tr("队列或待核实", "Inactive or unverified")}</span>
           </div>
         </section>
@@ -1075,14 +1088,14 @@ export function CyberWorkspace({ active, onLanguage }: { active: boolean; onLang
             <section className="cw-queues-panel pixel-card" aria-label={tr("离线与休眠队列", "Inactive sessions")}>
               <div className="cw-queues-header">
                 <div>
-                  <h3>{tr("休眠与签退队列", "Inactive sessions")}</h3>
+                  <h3>{tr("结束与签退队列", "Inactive sessions")}</h3>
                 </div>
                 <small>{tr("按最近活动排序 · 固定成员保留座位", "Recent first · resident seats stay in place")}</small>
               </div>
               <div className="cw-queues-stack">
                 <QueueLane
                   title={tr("Codex 队列", "Codex queue")}
-                  subtitle={tr("已签退或超时的 Codex 线程", "Signed out or timed out")}
+                  subtitle={tr("已结束或签退的 Codex 线程", "Ended or signed out")}
                   items={snapshot.queues.codex}
                   enteringIds={queueEnteredIds}
                   spotlightProject={spotlightProject}
@@ -1092,7 +1105,7 @@ export function CyberWorkspace({ active, onLanguage }: { active: boolean; onLang
                 />
                 <QueueLane
                   title={tr("Antigravity 队列", "Antigravity queue")}
-                  subtitle={tr("已签退或超时的反重力线程", "Signed out or timed out")}
+                  subtitle={tr("已结束或签退的反重力线程", "Ended or signed out")}
                   items={snapshot.queues.antigravity}
                   enteringIds={queueEnteredIds}
                   spotlightProject={spotlightProject}
@@ -1102,7 +1115,7 @@ export function CyberWorkspace({ active, onLanguage }: { active: boolean; onLang
                 />
                 <QueueLane
                   title={tr("Claude Code 队列", "Claude Code queue")}
-                  subtitle={tr("已签退或超时的 Claude Code 线程", "Signed out or timed out")}
+                  subtitle={tr("已结束或签退的 Claude Code 线程", "Ended or signed out")}
                   items={snapshot.queues.claude}
                   enteringIds={queueEnteredIds}
                   spotlightProject={spotlightProject}
@@ -1152,7 +1165,10 @@ export function CyberWorkspace({ active, onLanguage }: { active: boolean; onLang
                   <small>
                     {tr("工作", "Active")} {snapshot.stats.active_threads}
                     {(snapshot.stats.waiting_threads ?? 0) > 0 ? (english ? ` · Waiting ${snapshot.stats.waiting_threads}` : ` · 待确认 ${snapshot.stats.waiting_threads}`) : ""}
-                    {(english ? ` · Idle ${Math.max(0, snapshot.stats.standby_threads - (snapshot.stats.waiting_threads ?? 0))}` : ` · 其他待命 ${Math.max(0, snapshot.stats.standby_threads - (snapshot.stats.waiting_threads ?? 0))}`)}
+                    {(snapshot.stats.sleeping_threads ?? 0)>0 && ` · ${tr("休眠","Resting")} ${snapshot.stats.sleeping_threads}`}
+                    {(snapshot.stats.unverified_threads ?? 0)>0 && ` · ${tr("待核实","Unverified")} ${snapshot.stats.unverified_threads}`}
+                    {snapshot.workstations.some(w=>w.reason==="idle_10m") && ` · ${tr("静默","Quiet")} ${snapshot.workstations.filter(w=>w.reason==="idle_10m").length}`}
+                    {snapshot.workstations.some(w=>w.reason==="turn_end") && ` · ${tr("待命","Standby")} ${snapshot.workstations.filter(w=>w.reason==="turn_end").length}`}
                   </small>
                 </div>
                 <div className="cw-kpi">

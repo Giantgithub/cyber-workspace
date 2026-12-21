@@ -30,7 +30,7 @@ from uuid import UUID
 HERE = Path(__file__).resolve().parent
 # A fresh installation never reads the service data or credentials of another copy.
 sys.path.insert(0, str(HERE))
-from cw import bridge, channel, claude, control, routing  # noqa: E402
+from cw import bridge, channel, claude, control, presence, routing  # noqa: E402
 from cw.settings import DATA as HOME  # noqa: E402
 
 DATA = HOME / "client"
@@ -40,6 +40,7 @@ VERSION = os.environ.get("CW_NOTION_VERSION", "2026-12-01")
 LABEL = "org.cyberworkspace.collector"
 SOURCES = {
     "agent": "Agent",
+    "runner": "Runner",
     "codex": "Codex",
     "antigravity": "Antigravity",
     "claude": "Claude Code",
@@ -55,7 +56,7 @@ STATUS = {
     "task_result": "offline",
 }
 HOOKS = dict(
-    codex="SessionStart UserPromptSubmit PostToolUse PermissionRequest Stop Interrupt SessionEnd".split(),
+    codex="SessionStart UserPromptSubmit PreToolUse PostToolUse PermissionRequest Stop Interrupt SessionEnd".split(),
     claude=claude.EVENTS,
     antigravity="SessionStart PreInvocation PostToolUse Stop".split(),
 )
@@ -391,7 +392,7 @@ def store_event(
         turn_id=d["turn"],
         task_id=task,
         result=result,
-        parent_stream=None,
+        parent_stream=d.get("parent_stream"),
     )
     raw = dump(obj)
     db.execute("INSERT INTO events VALUES(?,?,?,?,?)", (eid, stream, seq, raw, now))
@@ -456,6 +457,9 @@ def map_hook(db, src, p, now, extra=None):
     ev = p.get("hook_event_name" if cx or cc else "hookEventName")
     if ev not in HOOKS["codex" if src == "agent" else src]:
         return
+    sleep_tool = src == "codex" and p.get("tool_name") in presence.SLEEP_TOOLS
+    if cx and ev == "PreToolUse" and not sleep_tool:
+        return
     sid = ident(p.get("session_id" if cx or cc else "conversationId"))
     if cc and p.get("agent_id"):
         return
@@ -482,6 +486,35 @@ def map_hook(db, src, p, now, extra=None):
     newturn = False
     native = None
     tool_name = None
+    if sleep_tool and ev in ("PreToolUse", "PostToolUse"):
+        # Only a matched native clock tool can create/clear this plan. Do not parse shell commands.
+        if (
+            not prev
+            or d["closed"]
+            or not p.get("tool_use_id")
+            or "t" + sha(ident(p.get("turn_id")))[:18] != d["turn"]
+        ):
+            return
+        ref = sha(d["turn"], "sleep", p["tool_use_id"])
+        if ev == "PreToolUse":
+            params = p.get("tool_input")
+            duration = (
+                params.get("duration_ms", params.get("durationMs"))
+                if isinstance(params, dict)
+                else None
+            )
+            if type(duration) is not int or not 0 < duration <= 365 * 86400000:
+                return
+            seen = db.execute(
+                "INSERT OR IGNORE INTO seen VALUES(?,?,?)", (d["stream"], ref, d["seq"])
+            )
+            if seen.rowcount:
+                presence.record(db, prev, "sleeping", now, now + duration / 1000, ref)
+        else:
+            obs = presence.local(db, prev)
+            if obs and obs["kind"] == "sleeping" and obs["tool"] == ref:
+                presence.record(db, prev, "resumed", now)
+        return
     if cc:
         outcome = claude.step(db, d, p, prev, sha, ident)
         if outcome is None:
@@ -659,7 +692,14 @@ def map_hook(db, src, p, now, extra=None):
             "search_web": "查阅资料",
             "view_image": "检查图像",
         }.get(tool_name)
-        if project_changed:
+        if (
+            prev.get("event") == "start"
+            and db.execute(
+                "SELECT 1 FROM seen WHERE stream=? AND k=?", (d["stream"], "meta:" + d["turn"])
+            ).fetchone()
+        ):
+            event, summary = "activity", "已收到本轮工具执行进展。"
+        elif project_changed:
             event, summary = "activity", "正在处理" + proj["caption"] + "的本地任务。"
         elif (
             action
@@ -672,6 +712,13 @@ def map_hook(db, src, p, now, extra=None):
                 suffix = "" if proj["caption"].endswith("项目") else "项目"
                 event, summary = "activity", "正在为" + proj["caption"] + suffix + action + "。"
         elif d["phase"] == "working":
+            if val(db, "presence_ack") and transport() != "notion":
+                if native:
+                    db.execute(
+                        "INSERT OR IGNORE INTO seen VALUES(?,?,?)", (d["stream"], native, d["seq"])
+                    )
+                presence.record(db, prev, "sample", now)
+                return
             if now - d["last_at"] < 300:
                 if native:
                     db.execute(
@@ -721,7 +768,12 @@ def issue_handle(db, src, p):
                 raise Problem("owner_conflict")
         key = secrets.token_urlsafe(32)
         db.execute("INSERT INTO handles VALUES(?,?,?,?)", (sha(key), d["stream"], turn, now + 3600))
-    return {"handle": key, "expires_in": 3600}
+    return {
+        "handle": key,
+        "expires_in": 3600,
+        "event_id": json.loads(d["last_ev"])["event_id"],
+        "turn_id": d["turn"],
+    }
 
 
 def current(db, mode, p):
@@ -1396,12 +1448,8 @@ def recover_metadata(db, meta, t, now, verify=False):
                 native=native,
             )
             db.execute("INSERT INTO seen VALUES(?,?,?)", (d["stream"], "meta:" + turn, new["seq"]))
-            # One live observation can record a long quiet turn as standby. Never renew it by polling.
-            if observed and start + 600 <= observed <= now + 5:
-                d["seq"] = new["seq"]
-                new = store_event(
-                    db, d, proj, "wait", "本轮仍在进行，暂未收到新的执行进度。", "rule", observed
-                )
+            # A silent recovered thread is not a request for human approval.
+            # A live, matching execution host can attest it independently.
             result = "registered"
     if new:
         after_commit(db, new)
@@ -1648,7 +1696,9 @@ def hooks(source):
         return claude.settings(cmd)
     if source == "codex":
         handler = [{"type": "command", "command": cmd, "timeout": 2}]
-        return {"hooks": {name: [{"hooks": handler}] for name in HOOKS[source]}}
+        config = {name: [{"hooks": handler}] for name in HOOKS[source]}
+        config["PreToolUse"][0]["matcher"] = r"^(clock[.]sleep|clock__sleep|mcp__clock__sleep)$"
+        return {"hooks": config}
     handler = [{"type": "command", "command": cmd, "timeout": 5}]
     return {
         "cyber-workspace": {
@@ -1752,16 +1802,119 @@ def connect_device(db, options):
     return channel_loop(db, options)
 
 
+def report_observation(db, payload):
+    # The trusted local adapter must already know the exact event and anonymous turn.
+    kind = payload["kind"]
+    channel.check(kind in ("running", "sleeping", "resumed", "cancelled"), "invalid_observation")
+    now = time.time()
+    observed = payload.get("observed_at", now)
+    channel.check(presence.valid_time(observed) and observed <= now + 5, "bad_observation_time")
+    with transaction(db):
+        row = db.execute(
+            """SELECT d.last_ev,d.last_at FROM desks d JOIN events e ON d.stream=e.stream
+                          WHERE e.eid=? AND d.closed=0""",
+            (payload["event_id"],),
+        ).fetchone()
+        if not row or observed < row["last_at"]:
+            raise Problem("stale_observation")
+        event = json.loads(row["last_ev"])
+        if event["event_id"] != payload["event_id"] or event["turn_id"] != payload["turn_id"]:
+            raise Problem("wrong_execution")
+        changed = presence.record(db, event, kind, observed, payload.get("wake_at"))
+        if not changed and kind != "running":
+            raise Problem("rejected_observation")
+    return {"recorded": changed, "event_id": event["event_id"]}
+
+
+def runner_event(db, payload):
+    # Each scheduler run ID is immutable. The parent and runner have separate life cycles.
+    job = ident(payload["job_id"])
+    action = payload["event"]
+    channel.check(action in ("start", "activity", "checkout", "interrupt"))
+    summary = describe_safe(payload["summary"])
+    if not summary:
+        raise Problem("invalid_summary")
+    with transaction(db):
+        parent = db.execute(
+            """SELECT e.payload,d.root,d.seq FROM events e JOIN desks d
+                  ON e.stream=d.stream WHERE e.eid=? AND d.src!='runner'""",
+            (payload["parent_event_id"],),
+        ).fetchone()
+        if not parent:
+            raise Problem("unknown_parent")
+        ev = json.loads(parent["payload"])
+        if ev["project_key"] in channel.UNSCOPED:
+            raise Problem("unregistered")
+        bind = sha("runner", ev["stream_id"], ev["event_id"], job)
+        row = db.execute("SELECT * FROM desks WHERE binding=?", (bind,)).fetchone()
+        if not row:
+            if action != "start" or ev["seq"] != parent["seq"]:
+                raise Problem("stale_parent")
+            db.execute(
+                "INSERT INTO desks(binding,stream,root,src,turn) VALUES(?,?,?,?,?)",
+                (
+                    bind,
+                    "runner." + val(db, "device") + "." + secrets.token_hex(8),
+                    parent["root"],
+                    "runner",
+                    "r" + bind[:18],
+                ),
+            )
+            row = db.execute("SELECT * FROM desks WHERE binding=?", (bind,)).fetchone()
+        elif action == "start":
+            return json.loads(row["last_ev"])
+        elif row["closed"]:
+            raise Problem("job_closed")
+        result = store_event(
+            db,
+            dict(row, parent_stream=ev["stream_id"]),
+            dict(pkey=ev["project_key"]),
+            action,
+            summary,
+            "explicit",
+            time.time(),
+        )
+    after_commit(db, result)
+    return result
+
+
+def check_loaded_once(db):
+    try:
+        return control.observe_loaded(db, transaction, control.rpc, read_turns, sha)
+    except Exception as exc:
+        print("CW observation unavailable: " + type(exc).__name__, file=sys.stderr)
+        return 0
+
+
+def start_observer(stop):
+    import threading
+
+    def observe():
+        with contextlib.closing(setup()) as db:
+            while not stop.is_set():
+                check_loaded_once(db)
+                stop.wait(presence.interval())
+
+    thread = threading.Thread(target=observe, name="cw-presence", daemon=True)
+    thread.start()
+    return thread
+
+
 def channel_loop(db, options):
     import threading
 
-    if options.codex:
+    if options.codex or options.observe_codex:
         control.check_socket()
     with open(restricted(DATA / "channel.lock"), "a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise Problem("channel_running")
+        if options.codex or options.observe_codex:
+            if options.once:
+                check_loaded_once(db)
+            else:
+                start_observer(threading.Event())
         if options.with_drain:
             if options.once:
                 service_cycle(db)
@@ -1835,20 +1988,32 @@ def main():
     x = sp.add_parser("replies")
     x.add_argument("project")
     x.add_argument("action", choices=["on", "off", "status"], default="status", nargs="?")
-    for name in ("agent-event", "adapter"):
+    for name in ("agent-event", "adapter", "observe", "runner"):
         sp.add_parser(name).add_argument("--stdin", action="store_true", required=True)
     sp.add_parser("channel-info")
     x = sp.add_parser("connect", help="Pair one local collector with the hosted dashboard")
     x.add_argument("url")
     x.add_argument("--once", action="store_true")
+    x.add_argument(
+        "--observe-codex",
+        action="store_true",
+        help="Observe loaded local Codex turns without enabling control",
+    )
     x.add_argument("--codex", action="store_true")
     x = sp.add_parser("channel")
     x.add_argument("--once", action="store_true")
+    x.add_argument(
+        "--observe-codex",
+        action="store_true",
+        help="Observe loaded local Codex turns without enabling control",
+    )
     x.add_argument(
         "--codex", action="store_true", help="Allow the paired owner to steer loaded Codex threads"
     )
     x.add_argument("--with-drain", action="store_true")
     a = p.parse_args()
+    if a.cmd in ("channel", "connect") and a.codex and a.observe_codex:
+        p.error("Choose --observe-codex or --codex, not both")
     if a.cmd == "hooks":
         print(json.dumps(hooks(a.source), ensure_ascii=False, indent=2))
         return
@@ -1896,6 +2061,10 @@ def main():
         data = json.load(sys.stdin)
         with transaction(db):
             r = bridge.adapter(db, data)
+    elif a.cmd == "observe":
+        r = report_observation(db, json.load(sys.stdin))
+    elif a.cmd == "runner":
+        r = runner_event(db, json.load(sys.stdin))
     elif a.cmd == "agent-event":
         data = json.load(sys.stdin)
         data["hook_event_name"] = {

@@ -16,6 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from . import presence
 from .daily import (
     CW_DAILY_PROPERTIES,
     DAILY_RULE_VERSION,
@@ -388,13 +389,13 @@ def compute_effective_state(
             "explicit_wait": False,
         }
 
-    # Rule 2: age >= 30 minutes -> grey (timeout)
-    if age_seconds >= OFFLINE_AGE_SECONDS:
+    # Silence cannot resolve an approval or prove a process has stopped.
+    if age_seconds >= OFFLINE_AGE_SECONDS and event!="wait":
         return {
-            "effective_status": "offline",
+            "effective_status": "offline" if event=="turn_end" else "standby",
             "light": "grey",
-            "reason": "timeout",
-            "reason_label": "30 分钟无新证据（超时离线）",
+            "reason": "turn_end" if event=="turn_end" else "progress_unverified",
+            "reason_label": "本轮结束" if event=="turn_end" else "状态待核实",
             "age_seconds": age_seconds,
             "explicit_wait": False,
         }
@@ -415,7 +416,7 @@ def compute_effective_state(
             "effective_status": "standby",
             "light": "blue",
             "reason": "idle_10m",
-            "reason_label": "近期无新活动（≥10 分钟）",
+            "reason_label": "最近 10 分钟无进度上报",
             "age_seconds": age_seconds,
             "explicit_wait": False,
         }
@@ -2311,6 +2312,7 @@ class CyberWorkspaceStore:
         configured: bool = False,
         enabled: bool = True,
         mode: str = "live",
+        evidence=None,
     ) -> dict[str, Any]:
         server_now = now or utc_now()
         business_now = server_now.astimezone(BUSINESS_TZ)
@@ -2325,7 +2327,11 @@ class CyberWorkspaceStore:
                 ).fetchall()
             }
             current_rows = [
-                dict(row) for row in conn.execute("SELECT * FROM cw_current").fetchall()
+                dict(row) for row in conn.execute("""SELECT c.*,
+                    CASE WHEN c.event IN ('pulse','wait') THEN
+                    (SELECT e.at FROM cw_events e WHERE e.stream_id=c.stream_id
+                      AND e.project_key=c.project_key AND e.seq<c.max_seq AND e.event!='pulse'
+                      ORDER BY e.seq DESC LIMIT 1) END AS progress_at FROM cw_current c""").fetchall()
             ]
             task_rows = [
                 dict(row)
@@ -2377,6 +2383,7 @@ class CyberWorkspaceStore:
             sync_rows=sync_rows,
             issue_rows=issue_rows,
             recent_events=recent_event_rows,
+            evidence=evidence,
             roster_rows=roster_rows,
             role_state_map=role_state_map,
             role_tasks_by_role=role_tasks_by_role,
@@ -2731,7 +2738,7 @@ class CyberWorkspaceStore:
             "project_path": None,
             "resume_note": None,
             "jobs": jobs,
-            "has_active_job": any(j["status"] in {"working", "standby"} for j in jobs),
+            "has_active_job": any(j["status"]=="working" for j in jobs),
         }
 
     def _project_snapshot(
@@ -2746,6 +2753,7 @@ class CyberWorkspaceStore:
         sync_rows: dict[str, dict[str, Any]],
         issue_rows: list[dict[str, Any]],
         recent_events: list[dict[str, Any]],
+        evidence=None,
         roster_rows: list[dict[str, Any]] | None = None,
         role_state_map: dict[str, dict[str, Any]] | None = None,
         role_tasks_by_role: dict[str, list[dict[str, Any]]] | None = None,
@@ -2800,10 +2808,12 @@ class CyberWorkspaceStore:
                 if isinstance(row.get("snapshot_json"), str)
                 else dict(row)
             )
+            snap["progress_at"]=row.get("progress_at")
             stream_to_source[row["stream_id"]] = snap["source"]
             if snap["source"] == "runner":
-                eff = compute_effective_state(snap["status"], snap["event"], snap["at"], now)
+                eff = presence.project(snap,now,evidence)
                 job_entry = {
+                    **presence.public(eff),
                     "job_id": snap["stream_id"],
                     "name": snap["actor"],
                     "parent_stream": snap.get("parent_stream"),
@@ -2815,7 +2825,7 @@ class CyberWorkspaceStore:
                     "reason_label": "进度未知"
                     if eff["reason"] == "timeout"
                     else eff["reason_label"],
-                    "stale_progress": eff["reason"] == "timeout",
+                    "stale_progress": eff["reason"] in {"timeout","progress_unverified","idle_10m","wake_unverified"},
                     "summary": snap["summary"],
                     "task_id": snap.get("task_id"),
                     "result": snap.get("result"),
@@ -2918,7 +2928,7 @@ class CyberWorkspaceStore:
             ):
                 continue
 
-            eff = compute_effective_state(snap["status"], snap["event"], snap["at"], now)
+            eff = presence.project(snap,now,evidence)
             group = source_to_group(source)
             pk = snap.get("project_key") or "unassigned"
             p_name, p_color = project_info(pk)
@@ -2949,6 +2959,7 @@ class CyberWorkspaceStore:
             reason_label = eff["reason_label"] if counts_as_active else "未登记 Bot（灰色占位）"
 
             item = {
+                **presence.public(eff),
                 "thread_id": snap["stream_id"],
                 "role_id": None,
                 "resident": False,
@@ -2982,7 +2993,7 @@ class CyberWorkspaceStore:
                 "project_path": None,
                 "resume_note": snap.get("resume_note"),
                 "jobs": jobs,
-                "has_active_job": any(j["status"] in {"working", "standby"} for j in jobs),
+                "has_active_job": any(j["status"]=="working" for j in jobs),
             }
 
             pstat = ensure_project_stat(pk)
@@ -3127,6 +3138,8 @@ class CyberWorkspaceStore:
                 "active_threads": active_threads,
                 "standby_threads": standby_threads,
                 "waiting_threads": waiting_threads,
+                "sleeping_threads": sum(w["reason"] in ("scheduled_sleep","wake_pending") for w in workstations),
+                "unverified_threads": sum(w["reason"] in ("progress_unverified","wake_unverified") for w in workstations),
                 "resident_total": resident_total,
                 "resident_busy": resident_busy,
                 "resident_waiting": resident_waiting,

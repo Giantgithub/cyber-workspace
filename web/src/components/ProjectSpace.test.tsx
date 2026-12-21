@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, test, vi } from "vitest";
 import { ProjectSpace } from "./ProjectSpace";
 import { Supervisor } from "./Supervisor";
-import { groupRoles, phase, counts, type Project, type Process } from "../projects";
+import { groupRoles, phase, counts, stateText, type Project, type Process } from "../projects";
 
 afterEach(() => {
   cleanup();
@@ -101,12 +101,10 @@ test("asking passes only the explicitly selected version, never a newer one", ()
   expect(screen.getByRole("checkbox")).not.toBeChecked();
 });
 test("unconfigured supervisor explains external setup in the sandbox without posting", async () => {
-  const fetcher = vi
-    .fn()
-    .mockResolvedValue({
-      ok: true,
-      json: async () => ({ configured: false, enabled: false, online: false, allowed: true }),
-    });
+  const fetcher = vi.fn().mockResolvedValue({
+    ok: true,
+    json: async () => ({ configured: false, enabled: false, online: false, allowed: true }),
+  });
   vi.stubGlobal("fetch", fetcher);
   render(
     <Supervisor
@@ -122,4 +120,25 @@ test("unconfigured supervisor explains external setup in the sandbox without pos
   expect(modal.getByText(/主管由你从外部接入/)).toBeVisible();
   expect(modal.queryByRole("textbox")).toBeNull();
   expect(fetcher.mock.calls.every((call) => !call[1]?.method)).toBe(true);
+});
+
+test("silence, approval, sleep and completed turns cannot be mistaken for each other", () => {
+  const waiting = { ...base, event: "wait", effective: "standby", reason: "wait" };
+  const quiet = { ...base, effective: "standby", reason: "idle_10m" };
+  const resting = { ...quiet, reason: "scheduled_sleep", wake_at: "2030-02-01T12:00:00Z" };
+  const overdue = { ...resting, reason: "wake_unverified" };
+  expect(phase(quiet)).toBe("quiet");
+  expect(phase({ ...quiet, reason: "progress_unverified" })).toBe("unverified");
+  expect(phase(resting)).toBe("sleep");
+  expect(phase(overdue)).toBe("unverified");
+  expect(stateText(quiet)).not.toContain("本轮结束");
+  expect(stateText(overdue)).toContain("唤醒待核实");
+  expect(counts([waiting, quiet, resting, overdue])).toMatchObject({
+    wait: 1,
+    quiet: 1,
+    sleep: 1,
+    unverified: 1,
+    done: 0,
+  });
+  expect(phase({ ...base, event: "turn_end" })).toBe("ended");
 });

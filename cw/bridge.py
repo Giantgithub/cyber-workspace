@@ -12,11 +12,13 @@ from urllib.request import Request, build_opener
 
 from cw.channel import FINAL, KEEP, MAX_PACKET, PATH, UNSCOPED, check, clean, key, matches
 from cw.delivery import NoRedirect
+from cw import presence
 
 
 def attach(db, file):
     db.execute("ATTACH DATABASE ? AS link", (str(file),))
     db.execute("PRAGMA link.secure_delete=ON")
+    presence.attach(db)
     db.executescript("""
         CREATE TABLE IF NOT EXISTS link.outgoing(eid PRIMARY KEY, stream, project, created, reply);
         CREATE INDEX IF NOT EXISTS link.expiry ON outgoing(created) WHERE reply IS NOT NULL;
@@ -61,6 +63,7 @@ def record(db, event, now, final=None):
         "UPDATE link.outgoing SET reply=NULL WHERE reply IS NOT NULL AND created<=?",
         (int(now) - KEEP,),
     )
+    db.execute("DELETE FROM link.observations WHERE stream=?", (stream,))
     # Intermediate status ticks can be coalesced. Final replies have their own durable row.
     db.execute("DELETE FROM link.outgoing WHERE stream=? AND reply IS NULL", (stream,))
     db.execute(
@@ -74,6 +77,9 @@ def target(db, cmd):
     if not row or row["closed"] or not row["last_ev"]:
         return None
     event = json.loads(row["last_ev"])
+    observation = presence.local(db, event)
+    if observation and observation["kind"] == "sleeping":
+        return None
     if (
         event["project_key"] == cmd["project"]
         and event["project_key"] not in UNSCOPED
@@ -174,6 +180,7 @@ def batch(db, device):
         if size > MAX_PACKET - 65536:
             break
         doc["frames"].append(frame)
+    doc["observations"] = presence.packet(db, doc["frames"])
     return doc
 
 
@@ -182,6 +189,13 @@ def confirm(db, data, ack):
         ack["v"] == 1 and ack["device"] == data["device"] and ack["batch"] == data["batch"],
         "wrong_ack",
     )
+    if ack.get("presence_v") == 1:
+        db.execute("INSERT OR IGNORE INTO kv VALUES('presence_ack',?)", (str(time.time()),))
+        for obs in data.get("observations", []):
+            db.execute(
+                """UPDATE link.observations SET dirty=0 WHERE stream=? AND anchor=? AND revision=?""",
+                (obs["stream_id"], obs["event_id"], obs["revision"]),
+            )
     for frame in data["frames"]:
         db.execute("DELETE FROM link.outgoing WHERE eid=?", (frame["event"]["event_id"],))
     for receipt in data["receipts"]:

@@ -174,9 +174,11 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == API:
             if args.get("mode") == "demo":
                 return self.respond(200, self.server.sample)
-            return self.respond(200, app.snapshot())
+            return self.respond(200, app.snapshot(evidence=self.server.channel.evidence()))
         if u.path == API + "/projects":
-            return self.respond(200, projects.project_board(app.store))
+            return self.respond(
+                200, projects.project_board(app.store, evidence=self.server.channel.evidence())
+            )
         if u.path == API + "/project-history":
             try:
                 items = projects.thread_history(
@@ -303,6 +305,10 @@ class Handler(BaseHTTPRequestHandler):
                     f"{source}.{actor[1]}."
                 ):
                     return self.respond(403, {"detail": "wrong_device"})
+                if source == "runner" and str(event.get("parent_stream")).split(".")[1:2] != [
+                    actor[1]
+                ]:
+                    return self.respond(403, {"detail": "wrong_parent_device"})
             result = self.server.app.ingest(doc["origin"], event)
             if not result.get("accepted"):
                 return self.respond(409, {"detail": "Event conflict"})
@@ -335,6 +341,7 @@ def create_server(port=8765, roster=None, host="127.0.0.1"):
     server.app = live
     server.channel = channel.Hub(DATA / "channel.sqlite3")
     server.codex_control = False
+    server.codex_observe = False
     server.sample = sample
     server.fields = set(cw_contract_payload()["state_fields"])
     server.delivery_status = "idle"
@@ -345,6 +352,8 @@ def pump(server, stop):
     cli = runpy.run_path(str(ROOT / "cyberctl"))
     with_db = cli["setup"]()
     device = cli["val"](with_db, "device")
+    if server.codex_observe:
+        cli["start_observer"](stop)
     last_gc = -301
     while not stop.is_set():
         try:
@@ -389,10 +398,17 @@ def main():
     parser.add_argument(
         "--codex", action="store_true", help="Enable local Codex control for paired users"
     )
+    parser.add_argument(
+        "--observe-codex",
+        action="store_true",
+        help="Observe local Codex activity without granting control",
+    )
     args = parser.parse_args()
     if not (STATIC / "index.html").is_file():
         parser.error("Build the web UI first: cd web && npm ci && npm run build")
-    if args.codex:
+    if args.codex and args.observe_codex:
+        parser.error("Choose --observe-codex or --codex, not both")
+    if args.codex or args.observe_codex:
         from cw import control
 
         control.check_socket()
@@ -411,6 +427,7 @@ def main():
     except channel.Fault as exc:
         parser.error(str(exc))
     server.codex_control = args.codex
+    server.codex_observe = args.codex or args.observe_codex
     ws = None
     if args.channel_ws_port:
         ws = bridge.websocket_server(server.channel, args.channel_ws_port)

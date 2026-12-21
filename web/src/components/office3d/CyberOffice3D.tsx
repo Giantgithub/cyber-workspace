@@ -1,3 +1,4 @@
+import {formatWake,runtimeLabel} from "../../presence";
 import { english, tr } from "../../locale";
 import {
   useCallback,
@@ -9,7 +10,7 @@ import {
 } from "react";
 import * as THREE from "three";
 import {
-  BellRing,
+  BellRing, Moon, Timer, CircleHelp,
   Compass,
   Cpu,
   Maximize2,
@@ -1641,6 +1642,8 @@ export function CyberOffice3D({
           animateCharacterRig(actor.rig, "walking", elapsed, st.motionEnabled);
         } else {
           const pose: CharacterPose =
+            actor.desk.reason==="scheduled_sleep"?"sleeping":
+            actor.desk.reason==="confirmed_running"?"monitoring":
             actor.desk.light === "red"
               ? "working"
               : actor.desk.explicit_wait
@@ -1883,7 +1886,7 @@ export function CyberOffice3D({
             );
           }
           const desk = tag.desk!;
-          const showBadge = showNames || tag.explicitWait || tag.arriving || tag.spotlight || tag.selected;
+          const showBadge = !!desk.wake_at || showNames || tag.explicitWait || tag.arriving || tag.spotlight || tag.selected;
           if (!showBadge) return null;
           const cardLines = formatWorkstationCardLines(desk, clientNowMs);
           return (
@@ -1916,10 +1919,13 @@ export function CyberOffice3D({
                 {(tag.activeTaskCount || 0) > 1 && (
                   <span className="cw-3d-inline-flag multi">×{tag.activeTaskCount}</span>
                 )}
+                {desk.reason==="scheduled_sleep"&&<span className="cw-3d-inline-flag sleeping"><Moon size={10}/>{formatWake(desk.wake_at,clientNowMs)}</span>}
+                {desk.reason==="confirmed_running"&&<span className="cw-3d-inline-flag monitoring"><Timer size={10}/>{tr("运行中","Running")}</span>}
+                {["progress_unverified","wake_unverified","wake_pending","idle_10m"].includes(desk.reason)&&<span className="cw-3d-inline-flag uncertain" title={runtimeLabel(desk.reason)}><CircleHelp size={11}/>{desk.reason==="wake_unverified"?tr("唤醒待核实","Check wake"):null}</span>}
                 {tag.explicitWait && (
                   <span className="cw-3d-inline-flag wait"><BellRing size={9} />{tr("等你", "Waiting")}</span>
                 )}
-                {tag.arriving && !tag.explicitWait && (
+                {tag.arriving && !tag.explicitWait && !desk.wake_at && !runtimeLabel(desk.reason) && (
                   <span className="cw-3d-inline-flag arrive">{tr("上工", "Joined")}</span>
                 )}
                 {(tag.hasActiveJob || tag.staleJob) && (
@@ -1954,6 +1960,7 @@ export function CyberOffice3D({
                 </span>
               </div>
               <p className="cw-3d-hover-primary">{lines.primary}</p>
+              {hoveredDesk.desk.has_active_job&&<span className="cw-hover-running">{tr("后台作业仍在运行","Background job running")}</span>}
               <div className="cw-3d-hover-proj" title={lines.timeTooltip}>
                 <i />
                 <span>{lines.secondary}</span>

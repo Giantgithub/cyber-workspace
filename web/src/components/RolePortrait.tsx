@@ -89,6 +89,12 @@ export function RolePortrait({ identity, threads }: { identity: string; threads:
         </g>
       )}
       <circle cx="91" cy="70" r="3" className="pv-led" />
+      {state === "sleep" && (
+        <g transform="translate(85 4)">
+          <circle cx="11" cy="11" r="11" fill="#795aaf" />
+          <path fill="white" d="M12 4a7 7 0 1 0 6 10A7 7 0 0 1 12 4" />
+        </g>
+      )}
       {state === "wait" && (
         <g transform="translate(84 2)">
           <path d="M1 12Q0 1 13 1Q25 1 25 12Q25 23 12 23L5 27L6 21Q1 19 1 12" fill="#2674d6" />

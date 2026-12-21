@@ -68,7 +68,7 @@ def rpc(*, control=True):
         send(
             "initialize",
             {
-                "clientInfo": {"name": "cw_channel", "version": "0.4.0"},
+                "clientInfo": {"name": "cw_channel", "version": "0.4.1"},
                 "capabilities": {"experimentalApi": True},
             },
             1,
@@ -157,3 +157,65 @@ def process(db, tx, rpc, read_turns, digest):
         finally:
             with tx(db):
                 bridge.finish(db, cmd["id"], state)
+
+
+def observe_loaded(db, tx, rpc, read_turns, digest):
+    """Match a registered local binding and live native turn, with no item bodies."""
+    from cw import presence
+
+    candidates = db.execute("""
+        SELECT d.stream,d.binding,d.turn,d.last_ev,p.pkey
+        FROM desks d JOIN projects p ON d.root=p.root
+        WHERE d.src='codex' AND d.closed=0 AND d.last_ev IS NOT NULL
+    """).fetchall()
+    roots = {}
+    for row in candidates:
+        e = json.loads(row["last_ev"])
+        if not presence.observable(e):
+            continue
+        previous = presence.local(db, e)
+        if previous and previous["kind"] == "sleeping":
+            continue
+        roots.setdefault(row["pkey"], {})[row["binding"]] = e
+    if not roots:
+        return 0
+    count = 0
+    with rpc(control=False) as send:
+        cursor = None
+        request_id = 20
+        for page in range(10):
+            result = send("thread/loaded/list", {"cursor": cursor, "limit": 100}, page + 2)
+            for sid in result["data"]:
+                if not isinstance(sid, str):
+                    continue
+                matches = [
+                    by_binding[b]
+                    for pk, by_binding in roots.items()
+                    if (b := digest("codex", pk, sid)) in by_binding
+                ]
+                if len(matches) != 1:
+                    continue
+                e = matches[0]
+                request_id += 1
+                try:
+                    turns = read_turns(send, sid, 1, request_id)
+                except Rejected:
+                    continue
+                if (
+                    not turns
+                    or turns[0]["status"] != "inProgress"
+                    or turns[0].get("completedAt")
+                    or not turns[0]["id"]
+                    or "t" + digest(turns[0]["id"])[:18] != e["turn_id"]
+                ):
+                    continue
+                with tx(db):
+                    current = db.execute(
+                        "SELECT last_ev FROM desks WHERE stream=? AND closed=0", (e["stream_id"],)
+                    ).fetchone()
+                    if current and json.loads(current[0])["event_id"] == e["event_id"]:
+                        count += int(presence.record(db, e, "running", time.time()))
+            cursor = result.get("nextCursor")
+            if not cursor:
+                break
+    return count

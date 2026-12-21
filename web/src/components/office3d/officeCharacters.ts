@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { CyberWorkstation } from "../../types";
 
-export type CharacterPose = "working" | "waiting" | "idle" | "walking" | "boss";
+export type CharacterPose = "sleeping" | "monitoring" | "working" | "waiting" | "idle" | "walking" | "boss";
 
 export type CharacterRig = {
   root: THREE.Group;
@@ -377,6 +377,17 @@ export function animateCharacterRig(
     rig.rightArmPivot.rotation.z = 0.14;
     rig.headGroup.rotation.x = 0.1;
     rig.headGroup.rotation.y = motionEnabled ? Math.sin(t * 0.9) * 0.18 : 0;
+  } else if (pose === "sleeping" || pose === "monitoring") {
+    const asleep=pose==="sleeping";
+    const breath=motionEnabled?Math.sin(t*1.6):0;
+    rig.bodyPivot.position.y=-0.15+(asleep?-0.04:0)+breath*0.009;
+    rig.bodyPivot.rotation.x=asleep?0.42+breath*0.018:-0.07;
+    rig.headGroup.rotation.x=asleep?0.46:0.12;
+    rig.headGroup.rotation.y=asleep?0.19:breath*0.19;
+    rig.leftArmPivot.rotation.x=asleep?-1.32:-0.88;
+    rig.rightArmPivot.rotation.x=asleep?-1.32:-0.82;
+    rig.leftArmPivot.rotation.z=asleep?-0.27:-0.08;
+    rig.rightArmPivot.rotation.z=asleep?0.27:0.08;
   } else if (pose === "waiting") {
     // Explicit wait ("等你确认"): leans slightly back & waves right arm cheerfully
     rig.bodyPivot.rotation.x = -0.05;

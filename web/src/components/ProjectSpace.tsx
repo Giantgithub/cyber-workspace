@@ -27,10 +27,15 @@ import {
   type Process,
   type Project,
 } from "../projects";
+import { EvidenceFacts } from "./EvidenceFacts";
+import { wakeLine } from "../presence";
 import { RolePortrait } from "./RolePortrait";
 
-const active = (p: Process) => ["running", "wait"].includes(phase(p));
-type Filter = "all" | "running" | "wait" | "history";
+const active = (p: Process) =>
+  p.current &&
+  (["running", "wait", "quiet", "sleep"].includes(phase(p)) ||
+    (phase(p) === "unverified" && p.event !== "task_result"));
+type Filter = "sleep" | "quiet" | "unverified" | "all" | "running" | "wait" | "history";
 function GroupCard({
   group,
   chosen,
@@ -122,7 +127,7 @@ function History({ thread, demo, close }: { thread: Process; demo: boolean; clos
         if (!ac.signal.aborted) setLoading(false);
       });
     return () => ac.abort();
-  }, [before, thread, demo, retry]);
+  }, [before, thread.event_id, thread.project_key, thread.stream_id, demo, retry]);
   const fragment = new URLSearchParams({ stream: thread.stream_id, project: thread.project_key });
   return (
     <dialog
@@ -147,6 +152,7 @@ function History({ thread, demo, close }: { thread: Process; demo: boolean; clos
         <div className="pv-current">
           <span className={"pv-tag pv-" + phase(thread)}>{stateText(thread)}</span>
           <p>{thread.summary}</p>
+          <EvidenceFacts data={thread} />
         </div>
         {!thread.current && (
           <p className="pv-muted">
@@ -309,6 +315,9 @@ function ProjectDetail({
   const threads = chosen?.threads || p.threads;
   const c = counts(threads);
   const lifetime = counts(p.threads);
+  const jobs = new Set(
+    p.threads.filter((t) => t.source === "runner" && phase(t) === "running").map((t) => t.parent_stream),
+  );
   const pending = p.threads.filter((t) => ids.includes(t.event_id));
   const warningCount = c.failed + c.unverified;
   const all = [...threads].sort(
@@ -321,11 +330,19 @@ function ProjectDetail({
     ["all", tr("全部", "All"), threads.length],
     ["wait", tr("等你确认", "Waiting"), c.wait],
     ["running", tr("进行中", "Running"), c.running],
+    ...(c.sleep ? [["sleep", tr("休眠", "Sleeping"), c.sleep] as [Filter, string, number]] : []),
+    ...(c.quiet ? [["quiet", tr("静默", "Quiet"), c.quiet] as [Filter, string, number]] : []),
+    ...(c.unverified
+      ? [["unverified", tr("待核实", "Unverified"), c.unverified] as [Filter, string, number]]
+      : []),
     ["history", tr("过往", "Past"), past.length],
   ];
   const groups: [string, Process[]][] = [
     [tr("当前进程", "Current"), ongoing.filter((t) => filter === "all" || phase(t) === filter)],
-    [tr("过往进程", "Past"), filter === "history" || filter === "all" ? past : []],
+    [
+      tr("过往进程", "Past"),
+      filter === "history" || filter === "all" ? past : past.filter((t) => phase(t) === filter),
+    ],
   ];
   const selectRole = (id?: string) => {
     setFocus(focus === id ? undefined : id);
@@ -387,8 +404,13 @@ function ProjectDetail({
       </div>
       {warningCount > 0 && (
         <p className="pv-warning">
-          {tr("需留意", "Review")} · {c.failed} {tr("条未完成，", "unfinished, ")}
-          {c.unverified} {tr("条结果待核实", "results unverified")}
+          {tr("需留意", "Review")} ·{" "}
+          {[
+            c.failed ? c.failed + tr(" 条未完成", " unfinished") : "",
+            c.unverified ? c.unverified + tr(" 条状态待核实", " unverified") : "",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         </p>
       )}
       {!demo && pending.length > 0 && (
@@ -432,7 +454,16 @@ function ProjectDetail({
                       <span className="pv-actor" title={t.stream_id}>
                         {t.actor}
                       </span>
-                      <span className="pv-copy">{t.summary}</span>
+                      <span className="pv-copy">
+                        {t.wake_at && <b className="pv-wake">{wakeLine(t)}</b>}
+                        {jobs.has(t.stream_id) && (
+                          <b className="pv-background">{tr("后台作业运行中", "Background job running")}</b>
+                        )}
+                        {t.wake_at || t.reason === "idle_10m" || t.reason === "progress_unverified"
+                          ? tr("上次上报 · ", "Last report · ")
+                          : ""}
+                        {t.summary}
+                      </span>
                       <span className="pv-time">
                         {t.completions > 0 && (
                           <small title={tr("已确认完成", "Verified tasks")}>
@@ -440,7 +471,7 @@ function ProjectDetail({
                             {t.completions}
                           </small>
                         )}
-                        {formatRelativeTimeFromIso(t.at)}
+                        {formatRelativeTimeFromIso(t.last_progress_at || t.at)}
                       </span>
                       <ChevronRight size={15} />
                     </button>
@@ -459,7 +490,13 @@ function ProjectDetail({
       {!groups.some(([, items]) => items.length > 0) && (
         <p className="pv-empty">{tr("此筛选下没有进程", "No matching sessions")}</p>
       )}
-      {show && <History thread={show} demo={demo} close={() => setShow(undefined)} />}
+      {show && (
+        <History
+          thread={p.threads.find((t) => t.stream_id === show.stream_id) || show}
+          demo={demo}
+          close={() => setShow(undefined)}
+        />
+      )}
     </>
   );
 }

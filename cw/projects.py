@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 
 from cw.channel import check, key
-from cw.store import compute_effective_state, utc_now
+from cw.store import utc_now
+from cw import presence
 
 
-def project_board(store):
+def project_board(store, *, evidence=None, now=None):
     # Query all streams, not just the 18 most recent activity items. No raw event payloads.
-    now = utc_now()
+    now = now or utc_now()
     with store.connect() as db:
         db.execute("BEGIN")
         roles = {}
@@ -38,6 +39,9 @@ def project_board(store):
             )
             SELECT e.stream_id,e.event_id,e.seq,e.source,e.actor,e.project_key,e.event,e.status,
                    e.at,e.summary,e.summary_kind,e.turn_id,e.task_id,e.result,e.parent_stream,
+                   CASE WHEN e.event IN ('pulse','wait') THEN
+                      (SELECT x.at FROM cw_events x WHERE x.stream_id=e.stream_id AND x.project_key=e.project_key
+                       AND x.event!='pulse' AND x.seq<e.seq ORDER BY x.seq DESC LIMIT 1) END AS progress_at,
                    b.changes,b.first_at,c.max_seq,COALESCE(o.completions,0) AS completions,
                    t.result_event_id AS verified_id
             FROM by_stream b JOIN cw_events e ON e.stream_id=b.stream_id AND e.seq=b.latest
@@ -53,7 +57,9 @@ def project_board(store):
             item["role_id"], item["role_name"] = role or (None, None)
             item["verified"] = item.pop("verified_id") == item["event_id"]
             item["current"] = item.pop("max_seq") == item["seq"]
-            effective = compute_effective_state(item["status"], item["event"], item["at"], now)
+            effective = presence.project(item, now, evidence if item["current"] else None)
+            item.update(presence.public(effective))
+            item.pop("progress_at", None)
             item["effective"] = effective["effective_status"]
             item["reason"] = effective["reason"]
             if not item["current"]:

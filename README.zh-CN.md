@@ -2,6 +2,8 @@
 
 [English](README.md) · **简体中文** · [部署指南](docs/hosting.zh-CN.md) · [连接器与接口](docs/connectors.zh-CN.md) · [下载 v0.4.0](https://github.com/Giantgithub/cyber-workspace/archive/refs/tags/v0.4.0.zip)
 
+> **v0.4.1 预览** · [长任务、计划休眠与唤醒](docs/presence.zh-CN.md)。进入「沙盒演练 → 长任务演练」可在不调用模型的情况下试用。请使用同一预览包内的服务端和采集器。下方云部署按钮及原有发布链接仍指向已发布版本。
+
 不同软件里的 AI 线程，有些刚开始工作，有些上个月就已经交付。赛博工位让你继续在原客户端工作，回来时一眼看到谁在等你，也能按项目找回之前的成果和对应线程。
 
 [![部署到 Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2FGiantgithub%2Fcyber-workspace)
