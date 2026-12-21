@@ -1,3 +1,4 @@
+import { english, tr } from "../../locale";
 import type { CyberRosterSeat, CyberWorkstation } from "../../types";
 
 export type Vec3 = [number, number, number];
@@ -51,7 +52,7 @@ const NORTH_Z = -7.2;
 
 /** Stable desk assignment ordering so seated characters never jump desks when new colleagues arrive */
 function stableDeskOrder(list: CyberWorkstation[]): CyberWorkstation[] {
-  return [...list].sort((a, b) => a.name.localeCompare(b.name, "zh-CN", { numeric: true }) || a.thread_id.localeCompare(b.thread_id));
+  return [...list].sort((a, b) => a.name.localeCompare(b.name, tr("zh-CN", "en-US"), { numeric: true }) || a.thread_id.localeCompare(b.thread_id));
 }
 
 /**
@@ -126,7 +127,7 @@ export function computeOfficeLayout(
   // Space three deterministic developer columns between the wall and corridor.
   const columns = [
     { key: "codex", group: "codex", label: "Codex", seatX: -9.70, assigned: codexAssigned },
-    { key: "ag", group: "antigravity", label: "反重力", seatX: -6.32, assigned: agAssigned },
+    { key: "ag", group: "antigravity", label: tr("反重力", "Antigravity"), seatX: -6.32, assigned: agAssigned },
     { key: "claude", group: "claude", label: "Claude Code", seatX: -2.94, assigned: claudeAssigned },
   ] as const;
   const [codexSlots, agSlots, claudeSlots] = columns.map(({ key, group, label, seatX, assigned }) =>
@@ -282,8 +283,8 @@ export function computeOfficeLayout(
   const indepSlots: DeskSlotLayout[] = [];
   const podEntries: { key: string; name: string; role: string; desk?: CyberWorkstation }[] = [
     ...effectiveIndepRoster.map(r => ({ key: r.seat_id, name: r.name, role: r.role, desk: indepDeskMap.get(r.seat_id) })),
-    ...indepExtras.map((d, i) => ({ key: `flex-${i}-${d.thread_id}`, name: d.name, role: "扩展代理", desk: d })),
-    { key: "indep-reserved", name: "扩展预留位", role: "其他接入端", desk: undefined },
+    ...indepExtras.map((d, i) => ({ key: `flex-${i}-${d.thread_id}`, name: d.name, role: tr("扩展代理", "Agent"), desk: d })),
+    { key: "indep-reserved", name: tr("扩展预留位", "Reserved"), role: tr("其他接入端", "Other clients"), desk: undefined },
   ];
 
   podEntries.forEach((entry, idx) => {
@@ -317,15 +318,15 @@ export function computeOfficeLayout(
   // Guaranteed-unobstructed architectural zone plaque anchors (zero collision in both Elevated & Iso views)
   const teamBusyCount = teamDesks.filter(d => d.status === "working").length;
   const roomPlaques = [
-    { id: "boss", title: "主控室", subtitle: "总控主视角", pos: [-2.35, 0.08, -5.85] as Vec3 },
+    { id: "boss", title: tr("主控室", "Studio"), subtitle: tr("总控主视角", "Overview"), pos: [-2.35, 0.08, -5.85] as Vec3 },
     ...columns.map(c => ({
       id: c.key,
       title: c.label,
-      subtitle: `${c.assigned.byIndex.size} 在岗`,
+      subtitle: (english ? `${c.assigned.byIndex.size} active` : `${c.assigned.byIndex.size} 在岗`),
       pos: [c.seatX + 0.62, 0.08, southEdgeZ - 0.52] as Vec3,
     })),
-    { id: "team", title: "协作会议室", subtitle: `${effectiveTeamRoster.length} 常驻 · ${teamBusyCount} 忙碌`, pos: [teamTableCenterX + 0.55, 2.88, -6.95] as Vec3 },
-    { id: "indep", title: "扩展工位", subtitle: `${indepDesks.length} 在座`, pos: [4.65, 0.08, southEdgeZ - 0.48] as Vec3 },
+    { id: "team", title: tr("协作会议室", "Team room"), subtitle: (english ? `${effectiveTeamRoster.length} seats · ${teamBusyCount} busy` : `${effectiveTeamRoster.length} 常驻 · ${teamBusyCount} 忙碌`), pos: [teamTableCenterX + 0.55, 2.88, -6.95] as Vec3 },
+    { id: "indep", title: tr("扩展工位", "Agents"), subtitle: (english ? `${indepDesks.length} seated` : `${indepDesks.length} 在座`), pos: [4.65, 0.08, southEdgeZ - 0.48] as Vec3 },
   ];
 
   return {

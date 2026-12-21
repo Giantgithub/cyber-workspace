@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://render.com/schema/render.yaml.json
+services:
+  - type: web
+    name: cyber-workspace
+    runtime: docker
+    plan: starter
+    numInstances: 1
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    autoDeployTrigger: "off"
+    healthCheckPath: /healthz
+    disk:
+      name: workspace-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: CW_ADMIN_TOKEN
+        generateValue: true
+      - key: CW_TIMEZONE
+        value: UTC

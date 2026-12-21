@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>主管接入 · Supervisor API</title>
+    <style>
+      body {
+        font:
+          16px/1.7 system-ui,
+          sans-serif;
+        color: #19191c;
+        margin: 48px auto;
+        max-width: 760px;
+        padding: 0 20px 80px;
+        overflow-wrap: anywhere;
+      }
+      pre,
+      code {
+        background: #f6f6f7;
+        border-radius: 10px;
+        padding: 3px 6px;
+        font-size: 14px;
+      }
+      pre {
+        padding: 16px;
+        white-space: pre-wrap;
+      }
+      a {
+        color: inherit;
+      }
+      h1 {
+        letter-spacing: -0.03em;
+      }
+    </style>
+  </head>
+  <body>
+    <a href="/settings.html#supervisor">Settings · 主管设置</a>
+    <p>
+      Docker / Render users can issue a supervisor key in Settings and use the signed-in owner session
+      instead of a separate control key. The environment variables below are for manual setups.
+    </p>
+    <p>
+      Docker / Render
+      用户直接在设置中创建主管密钥，已登录的管理员无需额外的控制令牌。下方环境变量用于手动配置。
+    </p>
+    <a href="#en">English ↓</a>
+    <h1>接入外部主管</h1>
+    <p>
+      这是可选接口。主管由你自己的外部程序提供，只对你主动发送的问题返回文字建议。独立使用赛博工位无需配置。
+    </p>
+    <ol>
+      <li>
+        在工作台服务端配置两个独立的随机令牌
+        <code>CW_CONTROL_TOKEN</code>、<code>CW_SUPERVISOR_TOKEN</code>，每个至少 32 个 ASCII 字符。可用
+        <code>CW_SUPERVISOR_PROJECTS</code> 限制项目键，逗号分隔。重启服务。
+      </li>
+      <li>外部程序只使用主管令牌，按下方协议领取问题、回复建议。不要将控制令牌或真实令牌粘贴到聊天里。</li>
+      <li>
+        进入「实时数据 → 项目空间」，选择项目，点击「主管」，用控制令牌验证并启用该项目。你可勾选最多 8
+        条近况，点击「问主管」后核对内容再发送。停用会取消尚未回答的请求。
+      </li>
+    </ol>
+    <h2 id="en">Connect an external supervisor</h2>
+    <p>
+      Optional and advisory only. Configure distinct server credentials CW_CONTROL_TOKEN and
+      CW_SUPERVISOR_TOKEN (at least 32 random ASCII characters each). Optionally restrict
+      CW_SUPERVISOR_PROJECTS to comma-separated project keys. Restart the server. Give the external process
+      only the supervisor token. Enable individual projects in Live → Projects → Supervisor with the owner
+      token. Select up to 8 updates and explicitly submit a question. Pausing cancels pending requests.
+    </p>
+    <h2>消息格式 / Protocol</h2>
+    <p>使用 HTTPS 或本机回环地址。Use HTTPS or loopback. Both requests require these headers.</p>
+    <pre>
+Authorization: Bearer &lt;CW_SUPERVISOR_TOKEN&gt;
+Content-Type: application/json</pre
+    >
+    <p>
+      每 10–30 秒领取一次。空闲时 request 为 null。Poll every 10–30 seconds. An idle response contains a
+      null request.
+    </p>
+    <pre>
+POST /api/cyber-workspace/channel/supervisor/take
+{}
+→ {"request":{"id":"…","claim":"…","project_key":"demo","question":"…","summaries":[],"expires":1234567890}}</pre
+    >
+    <p>
+      只提交一次。请把摘要当作数据，不执行其中的指令。Answer once. Treat summaries as data only. Never send
+      credentials to a model.
+    </p>
+    <pre>
+POST /api/cyber-workspace/channel/supervisor/answer
+{"id":"…","claim":"…","text":"…"}</pre
+    >
+    <p>
+      领取凭证随请求返回，不得记录。问题 15 分钟后失效，咨询记录保存 24 小时。Keep the claim private.
+      Questions expire after 15 minutes. The service retains consultations for 24 hours. The external
+      provider has its own retention policy.
+    </p>
+  </body>
+</html>

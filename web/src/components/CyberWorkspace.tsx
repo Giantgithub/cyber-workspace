@@ -1,3 +1,7 @@
+import { ProjectSpace } from "./ProjectSpace";
+import { Supervisor } from "./Supervisor";
+import { demoProjects, getData, type Project, type Process } from "../projects";
+import { english, tr, localizeSnapshot } from "../locale";
 import {
   lazy,
   Suspense,
@@ -18,13 +22,18 @@ import {
   Cpu,
   Eye,
   FolderGit2,
+  Languages,
+  LayoutGrid,
+  PanelsTopLeft,
   LoaderCircle,
+  MessageCircle,
   Moon,
   PauseCircle,
   Play,
   Radio,
   RefreshCw,
   RotateCcw,
+  Settings,
   ShieldAlert,
   Shirt,
   Sparkles,
@@ -126,9 +135,9 @@ function avatarGlyph(name: string, source: CyberWorkstation["source"]): string {
 }
 
 function summaryKindLabel(kind: CyberWorkstation["summary_kind"]): string {
-  if (kind === "explicit") return "显式上报";
-  if (kind === "rule") return "规则映射";
-  return "兜底摘要";
+  if (kind === "explicit") return tr("显式上报", "Reported");
+  if (kind === "rule") return tr("规则映射", "Rule-based");
+  return tr("兜底摘要", "Default");
 }
 
 function sourceLabel(source: CyberWorkstation["source"]): string {
@@ -136,23 +145,23 @@ function sourceLabel(source: CyberWorkstation["source"]): string {
     case "codex": return "Codex";
     case "claude": return "Claude Code";
     case "antigravity": return "Antigravity";
-    case "team": return "常驻助手";
+    case "team": return tr("常驻助手", "Resident assistant");
     case "agent": return "Agent";
     case "dot": return "Dot";
-    case "work": return "Work / 扩展";
-    case "runner": return "后台 Runner";
+    case "work": return tr("Work / 扩展", "Extension");
+    case "runner": return tr("后台作业", "Background job");
   }
 }
 
 function eventActionLabel(event: string, result?: string | null): string {
   switch (event) {
-    case "start": return "入座上工";
-    case "activity": return "推进中";
-    case "wait": return "等你确认";
-    case "turn_end": return "本轮结束";
-    case "interrupt": return "本轮中断";
-    case "checkout": return "签退离座";
-    case "task_result": return result === "completed" ? "完工签退" : `结束 (${result || "done"})`;
+    case "start": return tr("入座上工", "Started");
+    case "activity": return tr("推进中", "Working");
+    case "wait": return tr("等你确认", "Needs your input");
+    case "turn_end": return tr("本轮结束", "Turn ended");
+    case "interrupt": return tr("本轮中断", "Interrupted");
+    case "checkout": return tr("签退离座", "Signed out");
+    case "task_result": return result === "completed" ? tr("完工签退", "Completed") : (english ? `Ended (${result ?? "done"})` : `结束 (${result || "done"})`);
     default: return event;
   }
 }
@@ -208,7 +217,7 @@ function RunnerMiniBadge({ jobs }: { jobs: CyberJob[] }) {
       title={jobs.map(j => `${j.name} · ${j.reason_label}`).join(" / ")}
     >
       <Cpu size={11} />
-      <span>{activeCount > 0 ? `作业 ${activeCount}` : stale ? "进度未知" : `作业 ${jobs.length}`}</span>
+      <span>{activeCount > 0 ? (english ? `Jobs ${activeCount}` : `作业 ${activeCount}`) : stale ? tr("进度未知", "Unknown progress") : (english ? `Jobs ${jobs.length}` : `作业 ${jobs.length}`)}</span>
     </span>
   );
 }
@@ -217,13 +226,13 @@ function lastTaskOutcomeBadge(
   lastTask: NonNullable<CyberWorkstation["last_task"]>,
 ): { label: string; tone: "completed" | "failed" | "interrupted" | "unverified" } {
   if (lastTask.verified_result) {
-    if (lastTask.result === "completed") return { label: "已核验完成", tone: "completed" };
-    if (lastTask.result === "failed") return { label: "已核验失败", tone: "failed" };
-    if (lastTask.result === "cancelled") return { label: "已核验取消", tone: "unverified" };
-    return { label: "已核验结论", tone: "completed" };
+    if (lastTask.result === "completed") return { label: tr("已核验完成", "Completed · verified"), tone: "completed" };
+    if (lastTask.result === "failed") return { label: tr("已核验失败", "Failed · verified"), tone: "failed" };
+    if (lastTask.result === "cancelled") return { label: tr("已核验取消", "Cancelled · verified"), tone: "unverified" };
+    return { label: tr("已核验结论", "Verified outcome"), tone: "completed" };
   }
-  if (lastTask.outcome_kind === "interrupt") return { label: "异常中断", tone: "interrupted" };
-  return { label: "已上报处理（未核验）", tone: "unverified" };
+  if (lastTask.outcome_kind === "interrupt") return { label: tr("异常中断", "Interrupted"), tone: "interrupted" };
+  return { label: tr("已上报处理（未核验）", "Reported · unverified"), tone: "unverified" };
 }
 
 function QueueLane({
@@ -256,7 +265,7 @@ function QueueLane({
       </div>
       <div className="cw-queue-track" role="list" aria-label={title}>
         {items.length === 0 ? (
-          <div className="cw-queue-empty">暂无离线休眠记录</div>
+          <div className="cw-queue-empty">{tr("暂无离线休眠记录", "No inactive sessions")}</div>
         ) : (
           items.map(item => {
             const projKey = workstationSpotlightProject(item);
@@ -364,14 +373,14 @@ function DeskDetailDrawer({
           <div className="cw-drawer-identity">
             <UniformAvatar desk={desk} size="lg" />
             <div>
-              <p className="eyebrow">
+              <p className="cw-source">
                 {desk.group_label} · {sourceLabel(desk.source)}
-                {desk.resident ? " · 常驻固定席位" : ""}
+                {desk.resident ? tr(" · 常驻固定席位", " · Resident") : ""}
               </p>
               <h3 id="cw-drawer-title">{desk.name}</h3>
             </div>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label="关闭工位详情">
+          <button type="button" className="icon-button" onClick={onClose} aria-label={tr("关闭工位详情", "Close details")}>
             <X size={18} />
           </button>
         </header>
@@ -388,23 +397,23 @@ function DeskDetailDrawer({
               onClick={() => onToggleSpotlight(spotlightKey)}
             >
               <Shirt size={13} />
-              <span>工服 · {desk.project_name}</span>
-              <small>{isSpotlit ? "取消高亮" : "高亮同项目"}</small>
+              <span>{tr("工服 ·", "Project ·")} {desk.project_name}</span>
+              <small>{isSpotlit ? tr("取消高亮", "Clear highlight") : tr("高亮同项目", "Highlight project")}</small>
             </button>
           ) : (
             <span className="cw-resident-standby-chip">
               <Shirt size={12} />
-              <span>常规工服 · 暂不计入项目协作</span>
+              <span>{tr("常规工服 · 暂不计入项目协作", "Unassigned · excluded from project totals")}</span>
             </span>
           )}
           {(desk.active_task_count || 0) > 1 && (
-            <span className="cw-status-pill cw-pill-red">并行 {desk.active_task_count} 项任务</span>
+            <span className="cw-status-pill cw-pill-red">{tr("并行", "Active")} {desk.active_task_count} {tr("项任务", "tasks")}</span>
           )}
         </div>
 
         <section className="cw-drawer-block">
           <div className="cw-drawer-block-head">
-            <span>{desk.resident ? "当前席位视图" : "当前工作说明"}</span>
+            <span>{desk.resident ? tr("当前席位视图", "Current seat") : tr("当前工作说明", "Current activity")}</span>
             <small>{summaryKindLabel(desk.summary_kind)}</small>
           </div>
           <p className="cw-drawer-summary">{cardLines.primary}</p>
@@ -417,8 +426,8 @@ function DeskDetailDrawer({
         {activeTasks.length > 0 && (
           <section className="cw-drawer-block">
             <div className="cw-drawer-block-head">
-              <span>当前挂载任务</span>
-              <small>{activeTasks.length} 项并行跟踪</small>
+              <span>{tr("当前挂载任务", "Active tasks")}</span>
+              <small>{activeTasks.length} {tr("项并行跟踪", "in progress")}</small>
             </div>
             <ul className="cw-drawer-task-list">
               {activeTasks.map((task, idx) => {
@@ -449,18 +458,18 @@ function DeskDetailDrawer({
         {desk.resident && (
           <section className="cw-drawer-block cw-drawer-last-task">
             <div className="cw-drawer-block-head">
-              <span>上次任务记录（持久留存）</span>
+              <span>{tr("上次任务记录（持久留存）", "Last recorded task")}</span>
               {lastBadge ? (
                 <span className={`cw-last-badge ${lastBadge.tone}`}>{lastBadge.label}</span>
               ) : (
-                <small>暂无记录</small>
+                <small>{tr("暂无记录", "No records")}</small>
               )}
             </div>
             {lastTask ? (
               <div className="cw-last-task-body">
                 <p className="cw-last-task-summary">{lastTask.summary}</p>
                 <div className="cw-last-task-meta">
-                  <span>项目：{lastTask.project_name || "未归类"}</span>
+                  <span>{tr("项目：", "Project: ")}{lastTask.project_name || tr("未归类", "Unassigned")}</span>
                   <span title={formatLocalDateTime(lastTask.at)}>
                     {formatLocalDateTime(lastTask.at)} · {formatRelativeTimeFromIso(lastTask.at, clientNowMs)}
                   </span>
@@ -474,7 +483,7 @@ function DeskDetailDrawer({
                 )}
               </div>
             ) : (
-              <p className="cw-stat-empty">该常驻席位尚未记录到已收尾的历史任务。</p>
+              <p className="cw-stat-empty">{tr("该常驻席位尚未记录到已收尾的历史任务。", "No previous task for this seat.")}</p>
             )}
           </section>
         )}
@@ -482,54 +491,54 @@ function DeskDetailDrawer({
         <dl className="cw-drawer-facts">
           {desk.resident && desk.role_id && (
             <div>
-              <dt>固定角色 (role_id)</dt>
+              <dt>{tr("固定角色", "Role")}</dt>
               <dd><code>{desk.role_id}</code>{desk.seat_id ? ` · ${desk.seat_id}` : ""}</dd>
             </div>
           )}
           <div>
-            <dt>{desk.resident ? "活跃通道 (stream_id)" : "工位标识 (stream_id)"}</dt>
+            <dt>{desk.resident ? tr("活跃通道", "Active stream") : tr("工位标识", "Stream ID")}</dt>
             <dd>
               <code>{desk.thread_id}</code>
               {desk.streams && desk.streams.length > 1 && (
-                <span className="muted"> (+{desk.streams.length - 1} 通道)</span>
+                <span className="muted"> (+{desk.streams.length - 1} {tr("通道)", "streams)")}</span>
               )}
             </dd>
           </div>
           <div>
-            <dt>最后活动时间 (at)</dt>
+            <dt>{tr("最后活动时间", "Last activity")}</dt>
             <dd title={formatLocalDateTime(desk.last_active_at)}>
               {desk.last_active_at
                 ? `${formatClockStamp(desk.last_active_at)} · ${formatRelativeTimeFromIso(desk.last_active_at, clientNowMs)}`
-                : "暂无时间记录"}
+                : tr("暂无时间记录", "No timestamp")}
             </dd>
           </div>
           <div>
-            <dt>项目键 (project_key)</dt>
+            <dt>{tr("项目键", "Project key")}</dt>
             <dd><code>{desk.project_key}</code></dd>
           </div>
           <div>
-            <dt>事件序号 / 上报状态</dt>
+            <dt>{tr("事件序号 / 上报状态", "Sequence / status")}</dt>
             <dd>seq #{desk.seq} · {desk.event} ({desk.reported_status})</dd>
           </div>
           {desk.task_id && (
             <div>
-              <dt>交付单号 (task_id)</dt>
+              <dt>{tr("交付单号", "Task ID")}</dt>
               <dd><code>{desk.task_id}</code>{desk.result ? ` · ${desk.result}` : ""}</dd>
             </div>
           )}
           {desk.turn_id && (
             <div>
-              <dt>轮次 (turn_id)</dt>
+              <dt>{tr("轮次", "Turn")}</dt>
               <dd><code>{desk.turn_id}</code></dd>
             </div>
           )}
           <div>
-            <dt>本地目录</dt>
-            <dd>{desk.project_path ? <code>{desk.project_path}</code> : <span className="muted">未上报本地路径</span>}</dd>
+            <dt>{tr("本地目录", "Local folder")}</dt>
+            <dd>{desk.project_path ? <code>{desk.project_path}</code> : <span className="muted">{tr("未上报本地路径", "No path reported")}</span>}</dd>
           </div>
           {desk.resume_note && (
             <div className="wide">
-              <dt>唤起备注</dt>
+              <dt>{tr("唤起备注", "Resume note")}</dt>
               <dd>{desk.resume_note}</dd>
             </div>
           )}
@@ -538,8 +547,8 @@ function DeskDetailDrawer({
         {desk.jobs.length > 0 && (
           <section className="cw-drawer-block">
             <div className="cw-drawer-block-head">
-              <span>关联后台作业 (Runner)</span>
-              <small>{desk.jobs.length} 项 · 独立计鲜度</small>
+              <span>{tr("关联后台作业", "Background jobs")}</span>
+              <small>{desk.jobs.length} {tr("项 · 独立计鲜度", "jobs · tracked separately")}</small>
             </div>
             <ul className="cw-drawer-jobs">
               {desk.jobs.map(job => (
@@ -563,8 +572,17 @@ function DeskDetailDrawer({
   );
 }
 
-export function CyberWorkspace({ active }: { active: boolean }) {
+export function CyberWorkspace({ active, onLanguage }: { active: boolean; onLanguage?: (language: string) => void }) {
   const [mode, setMode] = useState<"live" | "demo">(initialMode);
+  const [view,setView]=useState<"office"|"projects">(()=>{
+    try{return localStorage.getItem("cw-view")==="projects"?"projects":"office"}catch{return "office"}
+  });
+  const [projectKey,setProjectKey]=useState<string>();
+  const [liveProjects,setLiveProjects]=useState<Project[]>([]);
+  const [projectError,setProjectError]=useState(false);
+  const [boardLoaded,setBoardLoaded]=useState(false);
+  const [fetchBoard,setFetchBoard]=useState(0);
+  const [supervisor,setSupervisor]=useState<{project?:Project;threads:Process[]}>();
   const [lighting, setLighting] = useState<OfficeStudioLighting>(initialLighting);
   const [cameraView, setCameraView] = useState<OfficeCameraView>(initialCameraView);
   const [motionEnabled, setMotionEnabled] = useState<boolean>(initialMotionEnabled);
@@ -583,6 +601,7 @@ export function CyberWorkspace({ active }: { active: boolean }) {
   const [completedPop, setCompletedPop] = useState<number>(0);
   const [alerts, setAlerts] = useState<WorkspaceAlert[]>([]);
 
+  const modeRef=useRef(mode);
   const etagRef = useRef<string | undefined>(undefined);
   const prevSnapshotRef = useRef<CyberWorkspaceSnapshot | null>(null);
   const seenArrivalIdsRef = useRef<Set<string>>(new Set());
@@ -674,15 +693,17 @@ export function CyberWorkspace({ active }: { active: boolean }) {
     if (force) setRefreshing(true);
     try {
       const res = await api.cyberWorkspace(targetMode, force ? undefined : etagRef.current);
+      if (modeRef.current!==targetMode) return;
       if (res.etag) etagRef.current = res.etag;
       setError("");
       setErrorStatus(null);
       if (!res.notModified && res.data) {
         const sameMode = prevSnapshotRef.current?.sync.mode === targetMode;
-        applyIncomingSnapshot(res.data, sameMode);
+        applyIncomingSnapshot(localizeSnapshot(res.data, targetMode === "demo"), sameMode);
       }
     } catch (reason) {
-      const msg = reason instanceof Error ? reason.message : "赛博工位数据加载失败";
+      if (modeRef.current!==targetMode) return;
+      const msg = reason instanceof Error ? reason.message : tr("赛博工位数据加载失败", "Unable to load the workspace");
       setError(msg);
       setErrorStatus(reason instanceof ApiError ? reason.status : null);
       if (targetMode === "live" && prevSnapshotRef.current?.sync.mode !== "live") {
@@ -708,6 +729,14 @@ export function CyberWorkspace({ active }: { active: boolean }) {
     setLoading(true);
     setError("");
     setErrorStatus(null);
+    setSelectedKey(null);
+    setSupervisor(undefined);
+    setProjectKey(undefined);
+    setSnapshot(null);
+    setProjectError(false);
+    setBoardLoaded(false);
+    setLiveProjects([]);
+    modeRef.current=nextMode;
     setMode(nextMode);
   }, [clearAnimTimers, mode]);
 
@@ -733,6 +762,43 @@ export function CyberWorkspace({ active }: { active: boolean }) {
     const tick = window.setInterval(() => setNowTick(Date.now()), 15_000);
     return () => window.clearInterval(tick);
   }, [active]);
+
+  const projectView=view==="projects";
+  const boardVisible=projectView||!!supervisor;
+  useEffect(()=>{
+    if(!active||mode!=="live"||!boardVisible)return;
+    const ac=new AbortController();
+    let busy=false;
+    async function load(){
+      if(busy||document.hidden)return;
+      busy=true;
+      try{
+        const result=await getData<{projects:Project[]}>("/projects",ac.signal);
+        if(!ac.signal.aborted){setLiveProjects(result.projects);setBoardLoaded(true);setProjectError(false)}
+      }catch{if(!ac.signal.aborted)setProjectError(true)}
+      finally{busy=false}
+    }
+    void load();
+    const timer=window.setInterval(load,POLL_MS);
+    document.addEventListener("visibilitychange",load);
+    return ()=>{ac.abort();window.clearInterval(timer);document.removeEventListener("visibilitychange",load)};
+  },[active,mode,boardVisible,fetchBoard]);
+  const projectList=useMemo(()=>mode==="live"?liveProjects:
+    snapshot?.sync.mode==="demo"?demoProjects(snapshot):[],[snapshot,mode,liveProjects]);
+  const selectedProject=projectList.find(p=>p.project_key===projectKey)||projectList[0];
+  useEffect(()=>{
+    try{localStorage.setItem("cw-view",view)}catch{/* optional */}
+    setSelectedKey(null);
+  },[view]);
+  useEffect(()=>{
+    if(!projectView||!projectList.length)return;
+    const storageKey="cw-project-"+mode;
+    try{
+      const last=localStorage.getItem(storageKey);
+      if(!projectKey&&projectList.some(p=>p.project_key===last))setProjectKey(last!);
+      else if(selectedProject)localStorage.setItem(storageKey,selectedProject.project_key);
+    }catch{/* optional */}
+  },[projectList,mode,projectKey,projectView,selectedProject]);
 
   const clientNowMs = nowTick + serverClockDeltaRef.current;
 
@@ -768,48 +834,71 @@ export function CyberWorkspace({ active }: { active: boolean }) {
       {/* Header & Scene Controls */}
       <header className="cw-header">
         <div className="cw-header-title">
-          <p className="eyebrow">CYBER WORKSPACE · CW/1</p>
           <div className="cw-title-row">
-            <h2>赛博工位</h2>
+            <h2>{tr("赛博工位", "Cyber Workspace")}</h2>
             {mode === "demo" ? (
-              <span className="cw-mode-pill demo">沙盒演练</span>
+              <span className="cw-mode-pill demo">{tr("沙盒演练", "Demo")}</span>
             ) : snapshot?.sync.data_delay ? (
-              <span className="cw-mode-pill warn">数据延迟</span>
+              <span className="cw-mode-pill warn">{tr("数据延迟", "Delayed")}</span>
             ) : snapshot?.sync.degraded ? (
-              <span className="cw-mode-pill warn">部分降级</span>
+              <span className="cw-mode-pill warn">{tr("部分降级", "Limited")}</span>
             ) : snapshot ? (
-              <span className="cw-mode-pill live">实时同步</span>
+              <span className="cw-mode-pill live">{tr("实时同步", "Live")}</span>
             ) : (
-              <span className="cw-mode-pill muted">待接入</span>
+              <span className="cw-mode-pill muted">{tr("待接入", "Not connected")}</span>
             )}
           </div>
         </div>
 
-        <div className="cw-header-controls">
-          <div className="cw-segmented" role="group" aria-label="数据源模式">
+        <nav className="pv-nav cw-segmented" aria-label={tr("视图","Views")}>
+          <button className={!projectView?"active":""} aria-pressed={!projectView} onClick={()=>setView("office")}><LayoutGrid size={15}/>{tr("实时工位","Office")}</button>
+          <button className={projectView?"active":""} aria-pressed={projectView} onClick={()=>setView("projects")}><PanelsTopLeft size={15}/>{tr("项目空间","Projects")}</button>
+        </nav>
+        <div className="pv-tools">
+          <button className="cw-ctrl-btn pv-super-button" onClick={()=>setSupervisor({project:selectedProject,threads:[]})}>
+            <Users size={16}/>{tr("主管","Supervisor")}
+          </button>
+          <a className="cw-ctrl-btn cw-messages" aria-label={tr("工位消息","Messages")} href="/channel.html">
+            <MessageCircle size={15} />{tr("工位消息", "Messages")}
+          </a>
+          <a className="cw-ctrl-btn pv-settings" href="/settings.html" title={tr("连接设置","Settings")} aria-label={tr("连接设置","Settings")}><Settings size={16}/><span>{tr("设置","Settings")}</span></a>
+        <label className="cw-language">
+          <Languages size={17} aria-hidden="true" />
+          <select aria-label={tr("语言", "Language")} value={english ? "en" : "zh"}
+            onChange={event => onLanguage?.(event.currentTarget.value)}>
+            <option value="zh">中文</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+        </div>
+      </header>
+      <div className="pv-toolbar">
+          <div className="cw-segmented" role="group" aria-label={tr("数据源模式", "Data source")}>
             <button type="button" className={mode === "live" ? "active" : ""} aria-pressed={mode === "live"} onClick={() => switchMode("live")}>
-              <Radio size={14} />实时工位
+              <Radio size={14} />{tr("实时数据", "Live")}
             </button>
             <button type="button" className={mode === "demo" ? "active" : ""} aria-pressed={mode === "demo"} onClick={() => switchMode("demo")}>
-              <Sparkles size={14} />沙盒演练
+              <Sparkles size={14} />{tr("沙盒演练", "Demo")}
             </button>
           </div>
 
-          <div className="cw-segmented" role="group" aria-label="办公室光影">
-            <button type="button" className={lighting === "white" ? "active" : ""} aria-pressed={lighting === "white"} onClick={() => setLighting("white")} title="明亮现代白色办公室">
-              <Sun size={14} />白厅
+        <div className="cw-header-controls">
+          {!projectView&&<>
+          <div className="cw-segmented" role="group" aria-label={tr("办公室光影", "Lighting")}>
+            <button type="button" className={lighting === "white" ? "active" : ""} aria-pressed={lighting === "white"} onClick={() => setLighting("white")} title={tr("明亮现代白色办公室", "Bright white studio")}>
+              <Sun size={14} />{tr("白厅", "Day")}
             </button>
-            <button type="button" className={lighting === "evening" ? "active" : ""} aria-pressed={lighting === "evening"} onClick={() => setLighting("evening")} title="夜班暖光办公室">
-              <Moon size={14} />夜灯
+            <button type="button" className={lighting === "evening" ? "active" : ""} aria-pressed={lighting === "evening"} onClick={() => setLighting("evening")} title={tr("夜班暖光办公室", "Warm evening lights")}>
+              <Moon size={14} />{tr("夜灯", "Night")}
             </button>
           </div>
 
-          <div className="cw-segmented" role="group" aria-label="2.5D 机位">
+          <div className="cw-segmented" role="group" aria-label={tr("2.5D 机位", "Camera")}>
             <button type="button" className={cameraView === "elevated" ? "active" : ""} aria-pressed={cameraView === "elevated"} onClick={() => setCameraView("elevated")}>
-              <Eye size={14} />俯视
+              <Eye size={14} />{tr("俯视", "Top view")}
             </button>
             <button type="button" className={cameraView === "iso" ? "active" : ""} aria-pressed={cameraView === "iso"} onClick={() => setCameraView("iso")}>
-              <Box size={14} />轴测
+              <Box size={14} />{tr("轴测", "Isometric")}
             </button>
           </div>
 
@@ -818,34 +907,41 @@ export function CyberWorkspace({ active }: { active: boolean }) {
             className={`cw-ctrl-btn ${motionEnabled ? "active" : ""}`}
             aria-pressed={motionEnabled}
             onClick={() => setMotionEnabled(v => !v)}
-            title="开启或关闭走入上工、打字、挥手与离开动效"
+            title={tr("开启或关闭走入上工、打字、挥手与离开动效", "Toggle character movement")}
           >
             {motionEnabled ? <Play size={14} /> : <PauseCircle size={14} />}
-            <span>{motionEnabled ? "动效 开" : "动效 关"}</span>
+            <span>{motionEnabled ? tr("动效 开", "Motion on") : tr("动效 关", "Motion off")}</span>
           </button>
 
+          </>}
           <button
             type="button"
             className="cw-ctrl-btn"
             disabled={refreshing}
-            onClick={() => void fetchSnapshot(mode, true)}
-            title="立即刷新工位快照"
-            aria-label="立即刷新工位快照"
+            onClick={() => {void fetchSnapshot(mode,true);setFetchBoard(v=>v+1)}}
+            title={tr("立即刷新工位快照", "Refresh workspace")}
+            aria-label={tr("立即刷新工位快照", "Refresh workspace")}
           >
             <RefreshCw size={14} className={refreshing ? "spin" : ""} />
-            <span>{snapshot?.sync.state_ok_at ? formatClockStamp(snapshot.sync.state_ok_at) : "刷新"}</span>
+            <span>{snapshot?.sync.state_ok_at ? formatClockStamp(snapshot.sync.state_ok_at) : tr("刷新", "Refresh")}</span>
           </button>
         </div>
-      </header>
+      </div>
+      {supervisor&&<Supervisor context={supervisor} demo={mode==="demo"} projects={projectList} close={()=>setSupervisor(undefined)}
+        openProjects={()=>{setSupervisor(undefined);switchMode("live");setView("projects")}}/>}
+      {projectView ? <ProjectSpace key={mode} projects={projectList} selected={selectedProject}
+        onSelect={setProjectKey} demo={mode==="demo"} error={projectError||!!error} loading={mode==="demo"?loading:!boardLoaded}
+        onAsk={(project,threads)=>setSupervisor({project,threads})}/> : <>
+
 
       {/* Degraded / Delay Telemetry Banner */}
       {snapshot && mode === "live" && (snapshot.sync.data_delay || snapshot.sync.degraded) && (
         <div className="cw-telemetry-banner warn" role="status">
           <AlertTriangle size={16} />
           <div>
-            <strong>{snapshot.sync.data_delay ? "观察链路数据延迟（超过 90 秒未完成状态拉取）" : "同步暂时受限"}</strong>
+            <strong>{snapshot.sync.data_delay ? tr("观察链路数据延迟（超过 90 秒未完成状态拉取）", "No update for over 90 seconds") : tr("同步暂时受限", "Sync limited")}</strong>
             <span>
-              当前展示本地归档缓存快照（状态同步：{formatClockStamp(snapshot.sync.state_ok_at)} · 历史截止：{formatClockStamp(snapshot.sync.history_ok_at)}）。
+              {tr("当前展示本地归档缓存快照（状态同步：", "Showing cached data (status: ")}{formatClockStamp(snapshot.sync.state_ok_at)} {tr("· 历史截止：", "· history: ")}{formatClockStamp(snapshot.sync.history_ok_at)}）。
             </span>
           </div>
         </div>
@@ -853,21 +949,21 @@ export function CyberWorkspace({ active }: { active: boolean }) {
 
       {/* Sandbox Interactive Animation Bar */}
       {mode === "demo" && snapshot && (
-        <section className="cw-sandbox-bar pixel-card" aria-label="动效与状态演练条">
+        <section className="cw-sandbox-bar pixel-card" aria-label={tr("动效与状态演练条", "Demo controls")}>
           <div className="cw-sandbox-label">
             <Sparkles size={14} />
-            <strong>动画演练台</strong>
-            <small>点按查看小人走门入座、挥手待命、完工起身离场与远程 Runner 绕飞</small>
+            <strong>{tr("演练台", "Demo controls")}</strong>
+            <small>{tr("仅使用模拟数据", "Simulated data")}</small>
           </div>
           <div className="cw-sandbox-actions">
-            <button type="button" onClick={() => runSandbox("spawn_codex")}>+ Codex 上工</button>
-            <button type="button" onClick={() => runSandbox("spawn_antigravity")}>+ 反重力上工</button>
-            <button type="button" onClick={() => runSandbox("spawn_claude")}>+ Claude Code 上工</button>
-            <button type="button" onClick={() => runSandbox("spawn_flexible")}>+ 扩展代理</button>
-            <button type="button" onClick={() => runSandbox("trigger_wait")}>挥手待命</button>
-            <button type="button" onClick={() => runSandbox("complete_checkout")}>完工离座</button>
-            <button type="button" onClick={() => runSandbox("simulate_timeout")}>30m 超时</button>
-            <button type="button" onClick={() => runSandbox("attach_runner")}>挂载 Runner</button>
+            <button type="button" onClick={() => runSandbox("spawn_codex")}>{tr("+ Codex 上工", "+ Codex")}</button>
+            <button type="button" onClick={() => runSandbox("spawn_antigravity")}>{tr("+ 反重力上工", "+ Antigravity")}</button>
+            <button type="button" onClick={() => runSandbox("spawn_claude")}>{tr("+ Claude Code 上工", "+ Claude Code")}</button>
+            <button type="button" onClick={() => runSandbox("spawn_flexible")}>{tr("+ 扩展代理", "+ Agent")}</button>
+            <button type="button" onClick={() => runSandbox("trigger_wait")}>{tr("挥手待命", "Request input")}</button>
+            <button type="button" onClick={() => runSandbox("complete_checkout")}>{tr("完工离座", "Finish")}</button>
+            <button type="button" onClick={() => runSandbox("simulate_timeout")}>{tr("模拟超时", "Time out")}</button>
+            <button type="button" onClick={() => runSandbox("attach_runner")}>{tr("挂载作业", "Add job")}</button>
             <button
               type="button"
               className="subtle"
@@ -878,7 +974,7 @@ export function CyberWorkspace({ active }: { active: boolean }) {
                 void fetchSnapshot("demo", true);
               }}
             >
-              <RotateCcw size={13} />重置
+              <RotateCcw size={13} />{tr("重置", "Reset")}
             </button>
           </div>
         </section>
@@ -886,15 +982,15 @@ export function CyberWorkspace({ active }: { active: boolean }) {
 
       {/* Uniform Color Project Legend & Status Legend */}
       {snapshot && (
-        <section className="cw-legend-bar" aria-label="工服颜色与项目图例">
+        <section className="cw-legend-bar" aria-label={tr("工服颜色与项目图例", "Projects and team colors")}>
           <div className="cw-project-strip">
-            <span className="cw-uniform-caption"><Shirt size={13} />工服颜色 = 项目</span>
+            <span className="cw-uniform-caption"><Shirt size={13} />{tr("项目", "Projects")}</span>
             <button
               type="button"
               className={`cw-proj-filter ${spotlightProject === null ? "active" : ""}`}
               onClick={() => setSpotlightProject(null)}
             >
-              全部
+              {tr("全部", "All")}
             </button>
             {snapshot.stats.by_project.map(proj => (
               <button
@@ -912,9 +1008,9 @@ export function CyberWorkspace({ active }: { active: boolean }) {
             ))}
           </div>
           <div className="cw-status-legend">
-            <span><LightDot light="red" /> 红灯 · 工作中</span>
-            <span><LightDot light="blue" /> 蓝灯 · 待命/挥手</span>
-            <span><LightDot light="grey" /> 灰灯 · 队列/待核实</span>
+            <span><LightDot light="red" /> {tr("工作中", "Working")}</span>
+            <span><LightDot light="blue" /> {tr("待命", "Standby")}</span>
+            <span><LightDot light="grey" /> {tr("队列或待核实", "Inactive or unverified")}</span>
           </div>
         </section>
       )}
@@ -923,25 +1019,24 @@ export function CyberWorkspace({ active }: { active: boolean }) {
       {!snapshot && loading && (
         <section className="cw-empty-state pixel-card">
           <LoaderCircle size={24} className="spin" />
-          <p>正在拉取赛博工位快照……</p>
+          <p>{tr("正在拉取赛博工位快照……", "Loading workspace…")}</p>
         </section>
       )}
 
       {!snapshot && !loading && error && (
         <section className="cw-empty-state pixel-card" role="alert">
           <div className="cw-empty-icon"><WifiOff size={28} /></div>
-          <h3>{errorStatus === 503 ? "赛博工位实时通道尚未就绪" : "无法读取赛博工位数据"}</h3>
+          <h3>{errorStatus === 503 ? tr("赛博工位实时通道尚未就绪", "Live data is unavailable") : tr("无法读取赛博工位数据", "Cannot load workspace")}</h3>
           <p>{error}</p>
           <p className="cw-empty-hint">
-            请确认本地服务正在运行，也可切换到演示数据。
-            你可以先一键进入沙盒演练，直接体验 2.5D 白色现代办公室模型和小人动画。
+            {tr("请确认本地服务正在运行，也可切换到演示数据。\n            你可以先一键进入沙盒演练，直接体验 2.5D 白色现代办公室模型和小人动画。", "Check the local service or open the interactive demo.")}
           </p>
           <div className="cw-empty-actions">
             <button type="button" className="primary-button" onClick={() => switchMode("demo")}>
-              <Sparkles size={16} />进入沙盒演练预览 2.5D 大屏
+              <Sparkles size={16} />{tr("进入沙盒演练预览 2.5D 大屏", "Open interactive demo")}
             </button>
             <button type="button" className="secondary-button" onClick={() => void fetchSnapshot("live", true)}>
-              <RefreshCw size={15} />重试实时连接
+              <RefreshCw size={15} />{tr("重试实时连接", "Retry connection")}
             </button>
           </div>
         </section>
@@ -951,12 +1046,12 @@ export function CyberWorkspace({ active }: { active: boolean }) {
       {snapshot && (
         <div className="cw-workspace-grid">
           <div className="cw-main-stage">
-            <section className="cw-office-3d-shell pixel-card" aria-label="2.5D 现代办公大屏">
+            <section className="cw-office-3d-shell pixel-card" aria-label={tr("2.5D 现代办公大屏", "3D office")}>
               <Suspense
                 fallback={
                   <div className="cw-3d-loading">
                     <LoaderCircle size={22} className="spin" />
-                    <span>正在加载 2.5D 办公室场景……</span>
+                    <span>{tr("正在加载 2.5D 办公室场景……", "Loading office…")}</span>
                   </div>
                 }
               >
@@ -977,18 +1072,17 @@ export function CyberWorkspace({ active }: { active: boolean }) {
             </section>
 
             {/* Lower Section: Mutually Exclusive Horizontal Queues */}
-            <section className="cw-queues-panel pixel-card" aria-label="离线与休眠队列">
+            <section className="cw-queues-panel pixel-card" aria-label={tr("离线与休眠队列", "Inactive sessions")}>
               <div className="cw-queues-header">
                 <div>
-                  <p className="eyebrow">OFFLINE & ARCHIVE QUEUES</p>
-                  <h3>休眠与签退队列</h3>
+                  <h3>{tr("休眠与签退队列", "Inactive sessions")}</h3>
                 </div>
-                <small>按最近活动排序 · 固定成员保留座位</small>
+                <small>{tr("按最近活动排序 · 固定成员保留座位", "Recent first · resident seats stay in place")}</small>
               </div>
               <div className="cw-queues-stack">
                 <QueueLane
-                  title="Codex 队列"
-                  subtitle="已签退或超时的 Codex 线程"
+                  title={tr("Codex 队列", "Codex queue")}
+                  subtitle={tr("已签退或超时的 Codex 线程", "Signed out or timed out")}
                   items={snapshot.queues.codex}
                   enteringIds={queueEnteredIds}
                   spotlightProject={spotlightProject}
@@ -997,8 +1091,8 @@ export function CyberWorkspace({ active }: { active: boolean }) {
                   onSelect={d => setSelectedKey(workstationStableKey(d))}
                 />
                 <QueueLane
-                  title="Antigravity 队列"
-                  subtitle="已签退或超时的反重力线程"
+                  title={tr("Antigravity 队列", "Antigravity queue")}
+                  subtitle={tr("已签退或超时的反重力线程", "Signed out or timed out")}
                   items={snapshot.queues.antigravity}
                   enteringIds={queueEnteredIds}
                   spotlightProject={spotlightProject}
@@ -1007,8 +1101,8 @@ export function CyberWorkspace({ active }: { active: boolean }) {
                   onSelect={d => setSelectedKey(workstationStableKey(d))}
                 />
                 <QueueLane
-                  title="Claude Code 队列"
-                  subtitle="已签退或超时的 Claude Code 线程"
+                  title={tr("Claude Code 队列", "Claude Code queue")}
+                  subtitle={tr("已签退或超时的 Claude Code 线程", "Signed out or timed out")}
                   items={snapshot.queues.claude}
                   enteringIds={queueEnteredIds}
                   spotlightProject={spotlightProject}
@@ -1017,8 +1111,8 @@ export function CyberWorkspace({ active }: { active: boolean }) {
                   onSelect={d => setSelectedKey(workstationStableKey(d))}
                 />
                 <QueueLane
-                  title="Agent 队列"
-                  subtitle="独立接入的自动化工具和代理"
+                  title={tr("Agent 队列", "Agent queue")}
+                  subtitle={tr("独立接入的自动化工具和代理", "Other agents and automation")}
                   items={snapshot.queues.agent}
                   enteringIds={queueEnteredIds}
                   spotlightProject={spotlightProject}
@@ -1031,63 +1125,62 @@ export function CyberWorkspace({ active }: { active: boolean }) {
           </div>
 
           {/* Right Historical Statistics & Activity Feed (No Quota Module) */}
-          <aside className="cw-stats-rail" aria-label="历史统计面板">
+          <aside className="cw-stats-rail" aria-label={tr("历史统计面板", "Activity and history")}>
             <section className="pixel-card cw-stats-card">
               <div className="cw-stats-head">
                 <div>
-                  <p className="eyebrow">HISTORY & OUTPUT</p>
-                  <h3>历史统计</h3>
+                  <h3>{tr("历史统计", "Overview")}</h3>
                 </div>
-                <span className="cw-retention-chip" title="本机 SQLite 事件归档">本机归档</span>
+                <span className="cw-retention-chip" title={tr("本机 SQLite 事件归档", "Local SQLite archive")}>{tr("本机归档", "Local")}</span>
               </div>
 
               <div className="cw-kpi-grid">
                 <div className={`cw-kpi ${completedPop > 0 ? "cw-kpi-pop" : ""}`}>
-                  <span><CheckCircle2 size={14} />今日完成</span>
+                  <span><CheckCircle2 size={14} />{tr("今日完成", "Done today")}</span>
                   <strong>{snapshot.stats.today_completed}</strong>
                   {completedPop > 0 && <em className="cw-kpi-delta">+{completedPop}</em>}
-                  <small>已确认历史结果</small>
+                  <small>{tr("已确认历史结果", "Verified results")}</small>
                 </div>
                 <div className="cw-kpi">
-                  <span><Activity size={14} />本周完成</span>
+                  <span><Activity size={14} />{tr("本周完成", "This week")}</span>
                   <strong>{snapshot.stats.week_completed}</strong>
-                  <small>周一 00:00 起计</small>
+                  <small>{tr("周一 00:00 起计", "Since Monday")}</small>
                 </div>
                 <div className="cw-kpi">
-                  <span><UserCheck size={14} />当前在岗</span>
+                  <span><UserCheck size={14} />{tr("当前在岗", "On duty")}</span>
                   <strong>{snapshot.stats.active_threads + snapshot.stats.standby_threads}</strong>
                   <small>
-                    工作 {snapshot.stats.active_threads}
-                    {(snapshot.stats.waiting_threads ?? 0) > 0 ? ` · 待确认 ${snapshot.stats.waiting_threads}` : ""}
-                    {` · 其他待命 ${Math.max(0, snapshot.stats.standby_threads - (snapshot.stats.waiting_threads ?? 0))}`}
+                    {tr("工作", "Active")} {snapshot.stats.active_threads}
+                    {(snapshot.stats.waiting_threads ?? 0) > 0 ? (english ? ` · Waiting ${snapshot.stats.waiting_threads}` : ` · 待确认 ${snapshot.stats.waiting_threads}`) : ""}
+                    {(english ? ` · Idle ${Math.max(0, snapshot.stats.standby_threads - (snapshot.stats.waiting_threads ?? 0))}` : ` · 其他待命 ${Math.max(0, snapshot.stats.standby_threads - (snapshot.stats.waiting_threads ?? 0))}`)}
                   </small>
                 </div>
                 <div className="cw-kpi">
-                  <span><Clock3 size={14} />队列归档</span>
+                  <span><Clock3 size={14} />{tr("队列归档", "Archived")}</span>
                   <strong>{snapshot.stats.offline_threads}</strong>
-                  <small>仅动态工位</small>
+                  <small>{tr("仅动态工位", "Dynamic seats only")}</small>
                 </div>
               </div>
 
               {(snapshot.stats.resident_total ?? 0) > 0 && (
-                <div className="cw-resident-kpi-strip" aria-label="常驻席位统计">
-                  <span className="cw-resident-strip-title">常驻 {snapshot.stats.resident_total} 席</span>
+                <div className="cw-resident-kpi-strip" aria-label={tr("常驻席位统计", "Residents")}>
+                  <span className="cw-resident-strip-title">{tr("常驻", "Resident")} {snapshot.stats.resident_total} {tr("席", "seats")}</span>
                   <span className="cw-resident-strip-nums">
-                    <em className="cw-num-red">忙碌 {snapshot.stats.resident_busy ?? 0}</em>
-                    <em className="cw-num-blue">待确认 {snapshot.stats.resident_waiting ?? 0}</em>
-                    <i>闲置 {Math.max(0, (snapshot.stats.resident_total ?? 0) - (snapshot.stats.resident_busy ?? 0) - (snapshot.stats.resident_waiting ?? 0))}</i>
+                    <em className="cw-num-red">{tr("忙碌", "Busy")} {snapshot.stats.resident_busy ?? 0}</em>
+                    <em className="cw-num-blue">{tr("待确认", "Waiting")} {snapshot.stats.resident_waiting ?? 0}</em>
+                    <i>{tr("闲置", "Idle")} {Math.max(0, (snapshot.stats.resident_total ?? 0) - (snapshot.stats.resident_busy ?? 0) - (snapshot.stats.resident_waiting ?? 0))}</i>
                   </span>
                 </div>
               )}
 
               <div className="cw-stat-section">
                 <div className="cw-stat-section-head">
-                  <h4><FolderGit2 size={14} />按项目分布</h4>
-                  <small>点击高亮同工服成员</small>
+                  <h4><FolderGit2 size={14} />{tr("按项目分布", "Projects")}</h4>
+                  <small>{tr("点击高亮同工服成员", "Select to highlight")}</small>
                 </div>
                 <div className="cw-project-stats">
                   {snapshot.stats.by_project.length === 0 ? (
-                    <p className="cw-stat-empty">暂无项目记录</p>
+                    <p className="cw-stat-empty">{tr("暂无项目记录", "No projects")}</p>
                   ) : (
                     snapshot.stats.by_project.map(proj => {
                       const activeTotal = proj.active + proj.standby;
@@ -1105,8 +1198,8 @@ export function CyberWorkspace({ active }: { active: boolean }) {
                           <div className="cw-project-stat-top">
                             <span className="cw-project-stat-name"><i />{proj.display_name}</span>
                             <span className="cw-project-stat-nums">
-                              <em>在岗 {activeTotal}</em>
-                              <b>周完 {proj.completed_week}</b>
+                              <em>{tr("在岗", "On duty")} {activeTotal}</em>
+                              <b>{tr("周完", "This week")} {proj.completed_week}</b>
                             </span>
                           </div>
                           <div className="cw-stat-bar"><i style={{ width: `${Math.max(6, barPct)}%` }} /></div>
@@ -1119,14 +1212,14 @@ export function CyberWorkspace({ active }: { active: boolean }) {
 
               <div className="cw-stat-section">
                 <div className="cw-stat-section-head">
-                  <h4><Users size={14} />按组参与与产出</h4>
-                  <small>忙碌与完成分开统计</small>
+                  <h4><Users size={14} />{tr("按组参与与产出", "Teams")}</h4>
+                  <small>{tr("忙碌与完成分开统计", "Activity and completed tasks")}</small>
                 </div>
                 <div className="cw-group-table">
                   <div className="cw-group-row head">
-                    <span>分组</span>
-                    <span>参与 (红/蓝)</span>
-                    <span>产出 (今/周)</span>
+                    <span>{tr("分组", "Group")}</span>
+                    <span>{tr("参与 (红/蓝)", "Active / idle")}</span>
+                    <span>{tr("产出 (今/周)", "Day / week")}</span>
                   </div>
                   {snapshot.stats.by_group.map(grp => (
                     <div key={grp.group} className="cw-group-row">
@@ -1145,12 +1238,12 @@ export function CyberWorkspace({ active }: { active: boolean }) {
 
             <section className="pixel-card cw-events-card">
               <div className="cw-stat-section-head">
-                <h4><Activity size={14} />工位动态流</h4>
-                <small>点击查看详情</small>
+                <h4><Activity size={14} />{tr("工位动态流", "Recent activity")}</h4>
+                <small>{tr("点击查看详情", "Select for details")}</small>
               </div>
               <ul className="cw-event-feed">
                 {snapshot.recent_events.length === 0 ? (
-                  <li className="cw-stat-empty">暂无最近变更事件</li>
+                  <li className="cw-stat-empty">{tr("暂无最近变更事件", "No recent changes")}</li>
                 ) : (
                   snapshot.recent_events.slice(0, 8).map(ev => (
                     <li key={ev.event_id}>
@@ -1173,17 +1266,17 @@ export function CyberWorkspace({ active }: { active: boolean }) {
 
               <div className="cw-sync-foot">
                 <div>
-                  <span>状态同步</span>
+                  <span>{tr("状态同步", "Status sync")}</span>
                   <b>{formatClockStamp(snapshot.sync.state_ok_at)}</b>
                 </div>
                 <div>
-                  <span>历史截止</span>
+                  <span>{tr("历史截止", "History through")}</span>
                   <b>{formatClockStamp(snapshot.sync.history_ok_at)}</b>
                 </div>
                 {snapshot.sync.issues.length > 0 && (
                   <div className="cw-sync-issues">
                     <ShieldAlert size={13} />
-                    <span>隔离异常 {snapshot.sync.issues.length} 条</span>
+                    <span>{tr("隔离异常", "Flagged")} {snapshot.sync.issues.length} {tr("条", "events")}</span>
                   </div>
                 )}
               </div>
@@ -1192,8 +1285,9 @@ export function CyberWorkspace({ active }: { active: boolean }) {
         </div>
       )}
 
+      </>}
       {/* Ephemeral Alert Stack */}
-      {alerts.length > 0 && (
+      {!projectView && alerts.length > 0 && (
         <div className="cw-alert-stack" role="status" aria-live="polite">
           {alerts.map(alert => (
             <div
@@ -1208,7 +1302,7 @@ export function CyberWorkspace({ active }: { active: boolean }) {
               </div>
               <button
                 type="button"
-                aria-label="关闭提醒"
+                aria-label={tr("关闭提醒", "Dismiss")}
                 onClick={() => setAlerts(cur => cur.filter(a => a.id !== alert.id))}
               >
                 <X size={13} />

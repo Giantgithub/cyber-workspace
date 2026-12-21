@@ -1,3 +1,4 @@
+import { english, tr } from "../../locale";
 import {
   useCallback,
   useEffect,
@@ -234,7 +235,7 @@ function buildModernChair(options: {
     metalness: 0.42,
   });
   const seatMat = new THREE.MeshStandardMaterial({
-    color: options.executive ? 0xc89564 : options.night ? 0x5c6d84 : 0xe9eef4,
+    color: options.executive ? 0xc89564 : options.night ? 0x5c6d84 : 0xffffff,
     roughness: 0.62,
     metalness: 0.04,
   });
@@ -283,7 +284,7 @@ function buildDevDeskUnit(
     metalness: 0.04,
   });
   const oakLegMat = new THREE.MeshStandardMaterial({
-    color: night ? 0x9b8060 : 0xdcc09a,
+    color: night ? 0x9b8060 : 0xd5d5d6,
     roughness: 0.58,
     metalness: 0.04,
   });
@@ -655,11 +656,11 @@ function FallbackArchitecturalOffice({
     [snapshot],
   );
   return (
-    <div className="cw-3d-fallback" aria-label="2.5D 办公室平面视图">
+    <div className="cw-3d-fallback" aria-label={tr("2.5D 办公室平面视图", "Office floor plan")}>
       <div className="cw-fallback-rooms">
         <button type="button" className="cw-fallback-boss" onClick={onClearSpotlight}>
-          <strong>主控室</strong>
-          <small>在岗 {snapshot.stats.active_threads + snapshot.stats.standby_threads}</small>
+          <strong>{tr("主控室", "Studio")}</strong>
+          <small>{tr("在岗", "On duty")} {snapshot.stats.active_threads + snapshot.stats.standby_threads}</small>
         </button>
         <div className="cw-fallback-grid">
           {layout.allSlots.map(slot => {
@@ -811,11 +812,11 @@ export function CyberOffice3D({
     ctx.hitObjects = [];
 
     // Refined studio mood: luminous white gallery by day, warm cozy architectural dusk by night!
-    ctx.scene.background = new THREE.Color(night ? 0x192536 : 0xe9eef4);
-    ctx.lights.hemi.color.setHex(night ? 0xa5c4e8 : 0xfffef8);
-    ctx.lights.hemi.groundColor.setHex(night ? 0x334155 : 0xd8e0ea);
+    ctx.scene.background = new THREE.Color(night ? 0x192536 : 0xffffff);
+    ctx.lights.hemi.color.setHex(night ? 0xa5c4e8 : 0xffffff);
+    ctx.lights.hemi.groundColor.setHex(night ? 0x334155 : 0xeeeeef);
     ctx.lights.hemi.intensity = night ? 0.94 : 1.08;
-    ctx.lights.sun.color.setHex(night ? 0xdbeafe : 0xfffaf0);
+    ctx.lights.sun.color.setHex(night ? 0xdbeafe : 0xffffff);
     ctx.lights.sun.intensity = night ? 0.78 : 1.2;
     ctx.lights.fill.intensity = night ? 0.36 : 0.44;
     ctx.lights.bossLamp.intensity = night ? 2.8 : 0.35;
@@ -833,18 +834,18 @@ export function CyberOffice3D({
       roughness: 0.45,
     });
     const plinthMat = new THREE.MeshStandardMaterial({
-      color: night ? 0x263447 : 0xdbe3ec,
+      color: night ? 0x263447 : 0xe6e6e8,
       roughness: 0.62,
     });
     const glassMat = new THREE.MeshPhysicalMaterial({
-      color: night ? 0x7cc8eb : 0xd8effa,
+      color: night ? 0x7cc8eb : 0xf7f7fa,
       transparent: true,
       opacity: night ? 0.22 : 0.28,
       roughness: 0.1,
       metalness: 0.08,
     });
     const mullionMat = new THREE.MeshStandardMaterial({
-      color: night ? 0x64748b : 0xc5d0dc,
+      color: night ? 0x64748b : 0xc8c8cd,
       roughness: 0.35,
       metalness: 0.45,
     });
@@ -853,7 +854,7 @@ export function CyberOffice3D({
     const shadowPlate = new THREE.Mesh(
       new THREE.PlaneGeometry(lay.floorWidth + 1.8, lay.floorDepth + 1.8),
       new THREE.MeshBasicMaterial({
-        color: night ? 0x090f18 : 0xb8c5d4,
+        color: night ? 0x090f18 : 0xb5b5bb,
         transparent: true,
         opacity: night ? 0.42 : 0.34,
       }),
@@ -898,7 +899,7 @@ export function CyberOffice3D({
     // Soft golden daylight sunbeams slanting across the white studio floor in Day mode
     if (!night) {
       const sunBeamMat = new THREE.MeshBasicMaterial({
-        color: 0xfff8e1,
+        color: 0xffffff,
         transparent: true,
         opacity: 0.24,
         depthWrite: false,
@@ -1016,7 +1017,7 @@ export function CyberOffice3D({
     bossRug.receiveShadow = true;
     ctx.archGroup.add(bossRug);
 
-    const bossTopMat = new THREE.MeshStandardMaterial({ color: night ? 0x735c46 : 0xdcb98e, roughness: 0.46 });
+    const bossTopMat = new THREE.MeshStandardMaterial({ color: night ? 0x735c46 : 0xe2e1df, roughness: 0.46 });
     const bossLegMat = new THREE.MeshStandardMaterial({ color: night ? 0x94a3b8 : 0xf8fafc, roughness: 0.35, metalness: 0.3 });
     const bossDeskMain = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.08, 1.05), bossTopMat);
     bossDeskMain.position.set(-5.7, 0.74, -4.65);
@@ -1101,7 +1102,7 @@ export function CyberOffice3D({
     teamRug.receiveShadow = true;
     ctx.archGroup.add(teamRug);
 
-    const confTopMat = new THREE.MeshStandardMaterial({ color: night ? 0x6a5b4e : 0xebd7bc, roughness: 0.45 });
+    const confTopMat = new THREE.MeshStandardMaterial({ color: night ? 0x6a5b4e : 0xefeeed, roughness: 0.45 });
     const confTable = new THREE.Mesh(new THREE.BoxGeometry(lay.teamTableLength, 0.088, 1.84), confTopMat);
     confTable.position.set(lay.teamTableCenterX, 0.74, -3.7);
     confTable.castShadow = true;
@@ -1367,21 +1368,21 @@ export function CyberOffice3D({
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
     renderer.domElement.className = "cw-3d-canvas";
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xe9eef4);
+    scene.background = new THREE.Color(0xffffff);
 
     const camera = new THREE.OrthographicCamera(-14, 14, 10, -10, 0.1, 120);
 
-    const hemi = new THREE.HemisphereLight(0xfffef8, 0xd8e0ea, 1.08);
+    const hemi = new THREE.HemisphereLight(0xffffff, 0xeeeeef, 1.08);
     scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xfffaf0, 1.2);
+    const sun = new THREE.DirectionalLight(0xffffff, 1.2);
     sun.position.set(14, 26, 16);
     sun.castShadow = true;
     sun.shadow.mapSize.width = 2048;
@@ -1426,7 +1427,7 @@ export function CyberOffice3D({
     const bossRig = createCharacterRig({
       id: "boss.me",
       source: "boss",
-      name: "我",
+      name: tr("我", "Me"),
       projectColor: "#334155",
     });
     bossRig.root.position.set(-5.7, 0, -5.55);
@@ -1559,15 +1560,17 @@ export function CyberOffice3D({
     const ro = new ResizeObserver(updateSize);
     ro.observe(container);
 
-    const clock = new THREE.Clock();
+    const clock = new THREE.Timer();
+    clock.connect(document);
     const projVec = new THREE.Vector3();
     let rafId = 0;
     let frameCount = 0;
 
     const animate = () => {
       rafId = window.requestAnimationFrame(animate);
+      clock.update();
       const dt = Math.min(clock.getDelta(), 0.08);
-      const elapsed = clock.elapsedTime;
+      const elapsed = clock.getElapsed();
       const st = stateRef.current;
       const ctx = sceneRef.current;
       if (!ctx) return;
@@ -1576,10 +1579,14 @@ export function CyberOffice3D({
       const h = Math.max(360, container.clientHeight);
       const aspect = w / h;
 
-      // Balanced studio diorama framing (fits full North wall to South edge cleanly without clipping!)
-      const extraDepthPad = Math.max(0, (st.layout.floorDepth - 14.8) * 0.42);
-      const baseHalfW = (st.cameraView === "iso" ? 16.2 : 12.8) + extraDepthPad;
-      const frustumHalfW = baseHalfW / st.zoom;
+      // Fit the projected floor and north wall at the current azimuth, including wide displays.
+      const azimuth = (st.cameraView === "iso" ? 0.64 : 0.2) + st.yawOffset;
+      const elev = st.cameraView === "iso" ? 0.72 : 0.84;
+      const c = Math.abs(Math.cos(azimuth)), s = Math.abs(Math.sin(azimuth));
+      const width = st.layout.floorWidth + 1.2, depth = st.layout.floorDepth + 1.2;
+      const frameW = (c * width + s * depth) / 2 + 0.5;
+      const frameH = ((c * depth + s * width) * Math.sin(elev) + 3.1 * Math.cos(elev)) / 2 + 0.55;
+      const frustumHalfW = Math.max(frameW, frameH * aspect) / st.zoom;
       const frustumHalfH = frustumHalfW / aspect;
       camera.left = -frustumHalfW;
       camera.right = frustumHalfW;
@@ -1587,12 +1594,9 @@ export function CyberOffice3D({
       camera.bottom = -frustumHalfH;
       camera.updateProjectionMatrix();
 
-      const lookX = st.panOffset.x;
-      const lookZ = st.layout.floorCenterZ - 0.35 + st.panOffset.z;
-      const baseAzimuth = st.cameraView === "iso" ? 0.64 : 0.2;
-      const azimuth = baseAzimuth + st.yawOffset;
+      const lookX = (st.layout.westWallX + st.layout.eastWallX) / 2 + st.panOffset.x;
+      const lookZ = st.layout.floorCenterZ - 0.48 + st.panOffset.z;
       const dist = 30;
-      const elev = st.cameraView === "iso" ? 0.72 : 0.84;
       const horiz = dist * Math.cos(elev);
       camera.position.set(
         lookX + Math.sin(azimuth) * horiz,
@@ -1791,7 +1795,7 @@ export function CyberOffice3D({
             y: p.y,
             visible: p.visible,
             label: dep.name,
-            sublabel: dep.reason === "timeout" ? "超时离座" : dep.reason === "task_result" ? "完工签退 ✓" : "已签退",
+            sublabel: dep.reason === "timeout" ? tr("超时离座", "Timed out") : dep.reason === "task_result" ? tr("完工签退 ✓", "Done ✓") : tr("已签退", "Signed out"),
             projectColor: dep.projectColor,
           });
         }
@@ -1804,6 +1808,7 @@ export function CyberOffice3D({
 
     return () => {
       window.cancelAnimationFrame(rafId);
+      clock.dispose();
       ro.disconnect();
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("pointermove", onPointerMove);
@@ -1848,7 +1853,7 @@ export function CyberOffice3D({
     <div
       className={`cw-3d-viewport ${lighting === "evening" ? "evening" : "white"}`}
       ref={containerRef}
-      aria-label="2.5D 现代白色办公室 3D 实时视图"
+      aria-label={tr("2.5D 现代白色办公室 3D 实时视图", "Live 3D workspace")}
     >
       <div className="cw-3d-overlay" aria-hidden="false">
         {projectedTags.map(tag => {
@@ -1857,7 +1862,7 @@ export function CyberOffice3D({
             return (
               <div
                 key={tag.id}
-                className="cw-3d-room-tag"
+                className="cw-3d-room-tag" data-room={tag.id}
                 style={{ left: `${tag.x}px`, top: `${tag.y}px` }}
               >
                 <strong>{tag.label}</strong>
@@ -1912,10 +1917,10 @@ export function CyberOffice3D({
                   <span className="cw-3d-inline-flag multi">×{tag.activeTaskCount}</span>
                 )}
                 {tag.explicitWait && (
-                  <span className="cw-3d-inline-flag wait"><BellRing size={9} />等你</span>
+                  <span className="cw-3d-inline-flag wait"><BellRing size={9} />{tr("等你", "Waiting")}</span>
                 )}
                 {tag.arriving && !tag.explicitWait && (
-                  <span className="cw-3d-inline-flag arrive">上工</span>
+                  <span className="cw-3d-inline-flag arrive">{tr("上工", "Joined")}</span>
                 )}
                 {(tag.hasActiveJob || tag.staleJob) && (
                   <Cpu size={10} className={`cw-3d-job-ico ${tag.staleJob ? "stale" : ""}`} />
@@ -1939,9 +1944,9 @@ export function CyberOffice3D({
               <div className="cw-3d-hover-top">
                 <strong>
                   {hoveredDesk.desk.name}
-                  {hoveredDesk.desk.resident && <em className="cw-resident-badge">常驻</em>}
+                  {hoveredDesk.desk.resident && <em className="cw-resident-badge">{tr("常驻", "Resident")}</em>}
                   {(hoveredDesk.desk.active_task_count || 0) > 1 && (
-                    <em className="cw-multi-badge">并行 {hoveredDesk.desk.active_task_count}</em>
+                    <em className="cw-multi-badge">{tr("并行", "Active")} {hoveredDesk.desk.active_task_count}</em>
                   )}
                 </strong>
                 <span className={`cw-status-pill cw-pill-${hoveredDesk.desk.light}`}>
@@ -1953,36 +1958,36 @@ export function CyberOffice3D({
                 <i />
                 <span>{lines.secondary}</span>
               </div>
-              <small className="cw-3d-hover-cta">点击小人查看完整工位与上次任务</small>
+              <small className="cw-3d-hover-cta">{tr("点击小人查看完整工位与上次任务", "Select a character for details")}</small>
             </div>
           );
         })()}
       </div>
 
-      <div className="cw-3d-hud-controls" role="group" aria-label="3D 视角控制">
+      <div className="cw-3d-hud-controls" role="group" aria-label={tr("3D 视角控制", "Camera controls")}>
         <button
           type="button"
           className={showNames ? "active" : ""}
           onClick={() => setShowNames(v => !v)}
-          title="显示或隐藏人物姓名牌"
+          title={tr("显示或隐藏人物姓名牌", "Show or hide name tags")}
         >
           <Compass size={13} />
-          <span>{showNames ? "姓名牌 开" : "姓名牌 关"}</span>
+          <span>{showNames ? tr("姓名牌 开", "Names on") : tr("姓名牌 关", "Names off")}</span>
         </button>
-        <button type="button" onClick={() => setZoom(z => Math.min(1.65, Number((z + 0.15).toFixed(2))))} aria-label="放大视角" title="放大">
+        <button type="button" onClick={() => setZoom(z => Math.min(1.65, Number((z + 0.15).toFixed(2))))} aria-label={tr("放大视角", "Zoom in")} title={tr("放大", "Zoom in")}>
           <Plus size={13} />
         </button>
-        <button type="button" onClick={() => setZoom(z => Math.max(0.75, Number((z - 0.15).toFixed(2))))} aria-label="缩小视角" title="缩小">
+        <button type="button" onClick={() => setZoom(z => Math.max(0.75, Number((z - 0.15).toFixed(2))))} aria-label={tr("缩小视角", "Zoom out")} title={tr("缩小", "Zoom out")}>
           <Minus size={13} />
         </button>
-        <button type="button" onClick={resetCamera} aria-label="重置视角" title="重置平移与缩放">
+        <button type="button" onClick={resetCamera} aria-label={tr("重置视角", "Reset view")} title={tr("重置平移与缩放", "Reset camera")}>
           <RotateCcw size={13} />
         </button>
       </div>
 
       <div className="cw-3d-hud-hint" aria-hidden="true">
         <Maximize2 size={11} />
-        <span>拖拽平移 · Shift+拖拽微调角度 · 点击小人看任务</span>
+        <span>{tr("拖拽平移 · Shift+拖拽微调角度 · 点击小人看任务", "Drag to pan · Shift-drag to rotate · Select a character for details")}</span>
       </div>
     </div>
   );

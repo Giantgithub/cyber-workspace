@@ -1,5 +1,9 @@
 # 接入与运维
 
+[English setup](connectors.md) · [中文设置指南](connectors.zh-CN.md) · [Docker 与 Render](hosting.zh-CN.md)
+
+> 本页保留手动接入和高级配置。使用托管版时，先登录「设置」生成设备、主管或其他系统密钥，已登录的所有者使用浏览器会话操作，无需再提供单独的控制令牌。
+
 ## 默认安装
 
 采集器、同步器与仪表盘使用同一套事件协议。首次启动自动创建本地目录和 SQLite 文件。服务默认使用 Python 标准库，前端预构建版本不需要下载字体、模型或脚本。
@@ -63,9 +67,9 @@ python3 cyberctl retry
 
 参考 [Notion 数据源查询](https://developers.notion.com/reference/query-a-data-source)、[能力授权](https://developers.notion.com/reference/capabilities) 与 [限流](https://developers.notion.com/reference/request-limits)。
 
-## 扩展 3 · 常驻成员与 Grok Bot
+## 扩展 3 · 常驻成员与通用 Agent
 
-固定席位来自名册，Grok 只是一个示范适配器。通用 source 值 team 可供任何受信任的报告程序使用。每个 stream_id 只能归属一个角色，常驻成员空闲时保留座位。省略 --roster 并在全新数据目录启动，实时页面就没有默认成员。名册写入本机 SQLite，已登记成员跨重启保留。
+固定席位来自名册。通用 source 值 team 可供任何受信任的报告程序使用。每个 stream_id 只能归属一个角色，常驻成员空闲时保留座位。省略 --roster 并在全新数据目录启动，实时页面就没有默认成员。名册写入本机 SQLite，已登记成员跨重启保留。
 
 ```sh
 python3 app.py --roster examples/team.json
@@ -74,9 +78,9 @@ python3 app.py --roster examples/team.json
 另开终端进入同一目录，使用下列合成事件验证：
 
 ```sh
-printf '{"seq":1,"at":"%s","event":"start","project_key":"demo","summary":"正在检查发布清单。"}\n' "$(date -u +%FT%TZ)" | CW_BOT_ROLE=reviewer python3 -m extensions.grok
+printf '{"seq":1,"at":"%s","event":"start","project_key":"demo","summary":"正在检查发布清单。"}\n' "$(date -u +%FT%TZ)" | CW_BOT_ROLE=reviewer python3 -m extensions.agent
 ```
 
 再次发送同一事实时复用全部原始字段，包含时间和序号。新事件递增 seq。每个角色使用独立的持久计数器，示例从 1 开始仅适合空库。HTTP 方式由接收服务器加载名册；Notion 方式在导入前加载名册。
 
-适配器只读取已明确提供的事件 JSON，不负责登录 Grok、拉取聊天记录或托管 Bot。接入自己的执行器时，令报告服务从受信任的身份映射角色，限制普通 Bot 的权限，并在发送失败时保留原事件。需要不同来源时，可参考 `extensions/grok.py` 自行转换。
+适配器只读取已明确提供的事件 JSON，无需提供模型服务密钥。接入自己的执行器时，令报告服务从受信任的身份映射角色，限制普通 Bot 的权限，并在发送失败时保留原事件。需要不同来源时，可参考 `extensions/agent.py` 自行转换。

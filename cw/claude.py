@@ -1,5 +1,5 @@
 """Claude Code command hooks. Implemented from the public protocol, not verified
-against a running Claude Code client. No transcript or message access.
+against a running Claude Code client. Final text is handled separately by the channel. No transcript reads.
 """
 
 from __future__ import annotations

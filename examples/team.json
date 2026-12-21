@@ -5,7 +5,7 @@
     "role_desc": "检查交付清单",
     "position": "head",
     "streams": [
-      "grok.reviewer"
+      "team.reviewer"
     ]
   },
   {
@@ -14,7 +14,7 @@
     "role_desc": "维护使用说明",
     "position": "top-1",
     "streams": [
-      "grok.editor"
+      "team.editor"
     ]
   }
 ]

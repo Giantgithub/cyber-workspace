@@ -1,9 +1,31 @@
-# 隐私和安全边界
+# Security and privacy
 
-- 默认为本地处理。服务监听 127.0.0.1，读取页面没有用户登录层。不要直接将端口暴露到公网或多用户网络。回环地址也不能隔离同机其他有权限的进程。
-- 客户端的目录映射、本地 SQLite 队列和 Markdown 快照可能包含项目别名、任务摘要、状态与时间。将 CW_HOME 置于权限受限的目录，生产库与演示库分开。上线前配置自己的保留和备份策略。
-- 默认只接收登记过的项目，未登记目录、项目内 Markdown、旧线程补登、远程传输均需单独选择。扩展作用范围前向使用者说明采集边界。
-- 钩子输入可能含原始消息和工具结果。代码仅选择事件处理必要信息，不将原生输入直接存入队列。摘要过滤是有限的启发式规则。人工输入的摘要、项目键、角色名称等均需在上报前自行确认，避免身份信息、令牌和未经授权的内容。
-- 写入端令牌是共享能力。示例 HTTP 接口没有独立租户、细粒度角色授权和完整的防滥用机制。外部接入应由受控代理做逐来源授权。令牌仅通过进程环境注入，不要写进仓库、URL、Hook 命令、截图或问题反馈。
-- 只在受信任且未经他人篡改的路径安装 Hooks。全局作用域会影响多个工作目录，建议先从单项目试运行。程序不自动批准脚本，不自动改动系统启动项。
-- 发现安全问题时请使用托管平台的私密漏洞报告功能。提供脱敏的复现步骤和版本信息，不要附真实数据库、会话材料、令牌或生产日志。
+[简体中文](#安全与隐私) · [Deployment](docs/hosting.md) · [Connector permissions](docs/connectors.md)
+
+Cyber Workspace is a single-owner dashboard. Use one isolated installation per trust boundary. The local Python preview is unauthenticated and binds only to loopback. Other processes on the same machine may have access. Never expose that preview with a public proxy.
+
+## Hosting
+
+- Hosted mode requires a unique, high-entropy CW_ADMIN_TOKEN of at least 32 non-space ASCII characters. Use a password manager. A signed-in owner can read replies, configure integrations and send instructions that may cause real work on a connected computer. Keep the device's existing approval policy.
+- Use HTTPS outside loopback. Preserve Host and Origin. The owner session is stored in memory for up to eight hours with an HttpOnly, SameSite cookie. The cookie is Secure outside loopback. Requests using browser authority require a matching origin and a custom header. Sign out after use. Changing the owner key and restarting ends existing sessions but does not revoke independent connector keys.
+- The settings console generates separate, revocable connector keys. Plain keys are displayed once. The server keeps their digests. Device keys are scoped to their device. Reader keys can read status and replies for selected projects. An event writer can create records across projects. Only trust authorized producers.
+- Grant a supervisor only the dedicated supervisor role. It receives the submitted question and selected summaries. It cannot send instructions to workers. Treat its advice as untrusted text. An optional external model provider may store or bill requests according to its own policy.
+- The Notion token entered in Settings is retained in process memory only. Optional environment-supplied secrets are the deployer's responsibility. Do not log request bodies, headers, credentials or raw hook payloads.
+
+## Data on disk
+
+Use a private CW_HOME, private backups and a trusted installation directory. SQLite data is not end-to-end encrypted. The server administrator can access stored content. Keep test and production directories separate.
+
+Normal stop events can include a final reply. Supported recognized projects save this text by default and upload it when a remote destination is configured. On-demand viewing limits what the client retrieves, not what the paired server receives. Final replies and command records expire after seven days on the server. Consultations expire after 24 hours. The status archive and short summaries have separate retention. Secret matching can miss sensitive content. Disable a project locally before its first event if the content should not be stored. Setting changes cannot erase copies already made by another client, an integration or a backup.
+
+Review published names, project aliases, summaries, screenshots and selected hook scopes. Never commit a live queue, project-specific hook file, credential or .env file. Use the hosting platform's private vulnerability reporting channel when available. Share sanitized steps and version information, never real credentials or private work.
+
+## 安全与隐私
+
+赛博工位按单一所有者设计。不同信任范围请分开部署。Python 普通预览无登录，仅限本机回环地址，不要通过公网代理开放。同机其他进程仍可能访问。使用连接设置请启动受保护模式。
+
+- 托管服务必须使用独立的高强度管理员密钥（至少 32 个非空白 ASCII 字符），外网必须通过 HTTPS 访问。保留 Host 与 Origin。浏览器会话最长 8 小时，退出或重启服务时失效。管理员可读取正文、配置系统和发送可能导致实际操作及费用的指令。保留原生审批。
+- 页面生成的连接密钥只显示一次，服务端仅保留摘要。更换管理员密钥不会撤销连接密钥，请分别撤销。设备按设备 ID 授权。只读密钥限制项目。事件写入密钥只授予可信程序。主管只可领取用户选定的问题及摘要并返回建议。外部模型有独立的数据留存与计费政策。
+- 网页输入的 Notion 密钥只在服务端内存保留。服务器的环境变量、数据目录与备份均需限制访问。不要记录请求正文或认证头。数据库没有端到端加密，服务器管理员可以接触内容。
+- 具体项目默认保存客户端提供的最终可见回复，设置远端后先上传再按需查看。服务端正文和指令记录保留 7 天，咨询保留 24 小时，原状态历史和短摘要独立留存。敏感识别可能漏检。私密项目应在首次采集前于设备侧关闭。已交给外部程序或进入备份的数据无法通过工作台直接撤回。
+- 仅在受信任的路径安装钩子，检查授权范围、项目别名、摘要和截图。不要提交真实配置、密钥、队列或日志。发现问题时通过私有安全报告渠道提供脱敏的复现步骤与版本。

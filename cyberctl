@@ -30,15 +30,20 @@ from uuid import UUID
 HERE = Path(__file__).resolve().parent
 # A fresh installation never reads the service data or credentials of another copy.
 sys.path.insert(0, str(HERE))
-from cw import claude, routing
-from cw.settings import DATA as HOME
+from cw import bridge, channel, claude, control, routing  # noqa: E402
+from cw.settings import DATA as HOME  # noqa: E402
 
 DATA = HOME / "client"
 CODEX = os.environ.get("CW_CODEX_CLI") or "codex"
 DS = {k: os.environ.get("CW_" + k.upper() + "_DATA_SOURCE_ID", "") for k in ("state", "history")}
 VERSION = os.environ.get("CW_NOTION_VERSION", "2026-12-01")
 LABEL = "org.cyberworkspace.collector"
-SOURCES = {"codex": "Codex", "antigravity": "Antigravity", "claude": "Claude Code"}
+SOURCES = {
+    "agent": "Agent",
+    "codex": "Codex",
+    "antigravity": "Antigravity",
+    "claude": "Claude Code",
+}
 STATUS = {
     "start": "working",
     "activity": "working",
@@ -147,6 +152,7 @@ def setup():
     CREATE TABLE IF NOT EXISTS snapshots(stream TEXT,day TEXT,path TEXT,seq INTEGER,hash TEXT,
         PRIMARY KEY(stream,day));
     """)
+    bridge.attach(db, restricted(DATA / "channel.sqlite"))
     if not val(db, "device"):
         db.execute("INSERT OR IGNORE INTO kv VALUES('device',?)", ("m" + secrets.token_hex(4),))
     return db
@@ -358,7 +364,9 @@ def snapshot(db, stream):
         db.execute("UPDATE desks SET md_dirty=0 WHERE stream=?", (stream,))
 
 
-def store_event(db, d, proj, event, summary, kind, now, task=None, result=None, native=None):
+def store_event(
+    db, d, proj, event, summary, kind, now, task=None, result=None, native=None, final=None
+):
     stream = d["stream"]
     seq = d["seq"] + 1
     eid = f"{stream}:{seq}"
@@ -387,6 +395,7 @@ def store_event(db, d, proj, event, summary, kind, now, task=None, result=None, 
     )
     raw = dump(obj)
     db.execute("INSERT INTO events VALUES(?,?,?,?,?)", (eid, stream, seq, raw, now))
+    bridge.record(db, obj, now, final)
     # An older pending state may be superseded. Never coalesce history.
     db.execute(
         """UPDATE deliveries SET state='superseded',updated=? WHERE target='state'
@@ -442,10 +451,10 @@ def ingest(db, src, p, now=None):
 
 
 def map_hook(db, src, p, now, extra=None):
-    cx = src == "codex"
+    cx = src in ("codex", "agent")
     cc = src == "claude"
     ev = p.get("hook_event_name" if cx or cc else "hookEventName")
-    if ev not in HOOKS[src]:
+    if ev not in HOOKS["codex" if src == "agent" else src]:
         return
     sid = ident(p.get("session_id" if cx or cc else "conversationId"))
     if cc and p.get("agent_id"):
@@ -465,7 +474,7 @@ def map_hook(db, src, p, now, extra=None):
     d = dict(db.execute("SELECT * FROM desks WHERE binding=?", (bind,)).fetchone())
     if d["root"] != proj["root"]:
         raise Problem("binding_mismatch")
-    if cx:
+    if src == "codex":
         put(db, "native:" + bind, dump([ev, stamp(now)]))
     if ev == "SessionStart":
         return
@@ -673,7 +682,15 @@ def map_hook(db, src, p, now, extra=None):
         else:
             event, summary = "activity", "已恢复执行项目任务。"
     task = prev.get("task_id") if not newturn else None
-    return store_event(db, d, proj, event, summary, kind, now, task=task, native=native)
+    final = None
+    if event == "turn_end" and ev == "Stop":
+        field = {"agent": "final_text", "antigravity": "lastAssistantMessage"}.get(
+            src, "last_assistant_message"
+        )
+        final = p.get(field)
+    return store_event(
+        db, d, proj, event, summary, kind, now, task=task, native=native, final=final
+    )
 
 
 def issue_handle(db, src, p):
@@ -685,7 +702,7 @@ def issue_handle(db, src, p):
     now = time.time()
     with transaction(db):
         d = db.execute("SELECT * FROM desks WHERE binding=?", (binding,)).fetchone()
-        turn = "t" + sha(ident(p["turn"]))[:18] if src == "codex" else ident(p["turn"])
+        turn = "t" + sha(ident(p["turn"]))[:18] if src in ("codex", "agent") else ident(p["turn"])
         if src == "claude" and not turn.startswith("local-"):
             turn = "t" + sha(turn)[:18]
         if not d or d["root"] != proj["root"] or d["turn"] != turn or d["closed"]:
@@ -961,8 +978,8 @@ class Notion:
         except (OSError, ValueError, TimeoutError):
             raise Problem("network", 15)
 
-    def check(self):
-        for dest, id_ in DS.items():
+    def check(self, sources=None):
+        for dest, id_ in (sources or DS).items():
             obj = self.call("GET", "data_sources/" + id_)
             actual = obj.get("properties", {})
             if not isinstance(actual, dict):
@@ -1681,6 +1698,114 @@ def plist():
     )
 
 
+def connect_device(db, options):
+    import getpass
+
+    base = options.url.rstrip("/")
+    url = parse.urlsplit(base)
+    channel.check(
+        url.hostname
+        and not (url.username or url.password or url.query or url.fragment or url.path)
+        and (
+            url.scheme == "https"
+            or (url.scheme == "http" and url.hostname in ("localhost", "127.0.0.1"))
+        ),
+        "invalid_server_url",
+    )
+    device = val(db, "device")
+    pending = db.execute("SELECT COUNT(*) FROM link.outgoing WHERE reply IS NOT NULL").fetchone()[0]
+    print(f"Device ID: {device}   Destination: {base}", file=sys.stderr, flush=True)
+    print(
+        f"Pending final replies: {pending}. Pairing starts sync of pending status and replies.",
+        file=sys.stderr,
+        flush=True,
+    )
+    token = os.getenv("CW_DEVICE_TOKEN", "")
+    if not token:
+        channel.check(sys.stdin.isatty(), "missing_device_token")
+        token = getpass.getpass("Settings > Devices: enter the device key (hidden): ").strip()
+    channel.check(
+        token.isascii() and len(token) >= 32 and not re.search(r"\s", token), "invalid_token"
+    )
+    req = request.Request(
+        base + channel.PATH + "pair",
+        data=dump({"device": device}).encode(),
+        headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+    )
+    try:
+        with request.build_opener(NoRedirect).open(req, timeout=12) as response:
+            status = json.loads(response.read(2048))
+            channel.check(status == {"device": device, "paired": True}, "wrong_device")
+    except error.HTTPError as exc:
+        raise Problem("pair_rejected_" + str(exc.code)) from None
+    os.environ.update(
+        CW_ENDPOINT=base,
+        CW_CHANNEL_URL=base,
+        CW_TRANSPORT="http",
+        CW_WRITE_TOKEN=token,
+        CW_DEVICE_TOKEN=token,
+    )
+    options.with_drain = True
+    print(
+        "Paired. Keep this process running to sync. Ctrl+C stops it.", file=sys.stderr, flush=True
+    )
+    return channel_loop(db, options)
+
+
+def channel_loop(db, options):
+    import threading
+
+    if options.codex:
+        control.check_socket()
+    with open(restricted(DATA / "channel.lock"), "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Problem("channel_running")
+        if options.with_drain:
+            if options.once:
+                service_cycle(db)
+            else:
+
+                def background():
+                    with contextlib.closing(setup()) as jobs:
+                        while True:
+                            try:
+                                service_cycle(jobs)
+                            except Exception as ex:
+                                print("CW delivery " + type(ex).__name__, file=sys.stderr)
+                            time.sleep(5)
+
+                threading.Thread(target=background, daemon=True).start()
+        delay = 1
+        while True:
+            try:
+                with bridge.connection() as exchange:
+                    while True:
+                        report = bridge.cycle(db, transaction, val(db, "device"), exchange)
+                        if options.codex:
+                            dispatch_codex(db)
+                        if options.once:
+                            return report
+                        delay = 1
+                        time.sleep(0.2 if report["received"] or report["sent"] >= 32 else 2)
+            except (channel.Fault, ImportError):
+                raise
+            except Exception as ex:
+                if options.once:
+                    raise
+                print("CW channel reconnect " + type(ex).__name__, file=sys.stderr)
+                time.sleep(delay + random.random())
+                delay = min(delay * 2, 30)
+
+
+def dispatch_codex(db):
+    try:
+        control.process(db, transaction, control.rpc, read_turns, sha)
+    except Exception as ex:
+        print("CW Codex link " + type(ex).__name__, file=sys.stderr)
+
+
 def main():
     p = argparse.ArgumentParser(description="CW/1 本地采集器和共用上传器")
     sp = p.add_subparsers(dest="cmd", required=True)
@@ -1696,7 +1821,7 @@ def main():
     )
     for name in ("hook", "hooks", "install-hook", "bind"):
         x = sp.add_parser(name)
-        x.add_argument("source", choices=SOURCES)
+        x.add_argument("source", choices=SOURCES if name == "bind" else HOOKS)
         if name == "install-hook":
             x.add_argument("root")
     for name in ("describe", "result", "describe-current", "manual-start", "manual-end"):
@@ -1707,6 +1832,22 @@ def main():
     x.add_argument("--live-stdin", action="store_true")
     for name in ("doctor", "drain", "retry", "plist", "check", "watch-this"):
         sp.add_parser(name)
+    x = sp.add_parser("replies")
+    x.add_argument("project")
+    x.add_argument("action", choices=["on", "off", "status"], default="status", nargs="?")
+    for name in ("agent-event", "adapter"):
+        sp.add_parser(name).add_argument("--stdin", action="store_true", required=True)
+    sp.add_parser("channel-info")
+    x = sp.add_parser("connect", help="Pair one local collector with the hosted dashboard")
+    x.add_argument("url")
+    x.add_argument("--once", action="store_true")
+    x.add_argument("--codex", action="store_true")
+    x = sp.add_parser("channel")
+    x.add_argument("--once", action="store_true")
+    x.add_argument(
+        "--codex", action="store_true", help="Allow the paired owner to steer loaded Codex threads"
+    )
+    x.add_argument("--with-drain", action="store_true")
     a = p.parse_args()
     if a.cmd == "hooks":
         print(json.dumps(hooks(a.source), ensure_ascii=False, indent=2))
@@ -1739,6 +1880,37 @@ def main():
             from cw.engine import Local
 
             Local().store.register_project(a.key, a.caption)
+    elif a.cmd == "replies":
+        with transaction(db):
+            r = bridge.setting(db, ident(a.project), a.action)
+    elif a.cmd == "channel-info":
+        r = {
+            "device": val(db, "device"),
+            "protocol": 1,
+            "pending": db.execute("SELECT COUNT(*) FROM link.outgoing").fetchone()[0],
+            "inbox": db.execute(
+                "SELECT COUNT(*) FROM link.inbox WHERE state='delivered'"
+            ).fetchone()[0],
+        }
+    elif a.cmd == "adapter":
+        data = json.load(sys.stdin)
+        with transaction(db):
+            r = bridge.adapter(db, data)
+    elif a.cmd == "agent-event":
+        data = json.load(sys.stdin)
+        data["hook_event_name"] = {
+            "start": "UserPromptSubmit",
+            "wait": "PermissionRequest",
+            "activity": "PostToolUse",
+            "turn_end": "Stop",
+            "interrupt": "Interrupt",
+        }[data["event"]]
+        project(db, data["cwd"])
+        r = ingest(db, "agent", data)
+    elif a.cmd == "connect":
+        r = connect_device(db, a)
+    elif a.cmd == "channel":
+        r = channel_loop(db, a)
     elif a.cmd == "install-hook":
         r = install_hook(db, a.source, a.root)
     elif a.cmd == "doctor":
@@ -1799,12 +1971,18 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except KeyboardInterrupt:
+        pass
     except Exception as ex:
         if len(sys.argv) > 1 and sys.argv[1] == "hook":
             if sys.argv[2:3] != ["claude"]:
                 print("{}")
         else:
-            code = ex.code if isinstance(ex, Problem) else type(ex).__name__
+            code = (
+                ex.code
+                if isinstance(ex, Problem)
+                else (str(ex) if isinstance(ex, channel.Fault) else type(ex).__name__)
+            )
             if len(sys.argv) > 1 and sys.argv[1] == "drain":
                 try:
                     con = setup()

@@ -165,6 +165,8 @@ def demo(path):
         ("agent.docs", "Docs", "tools", "activity", "生成接口文档索引。", 1),
         ("codex.04", "Codex 04", "studio", "task_result", "完成键盘导航测试。", 12, "keyboard"),
         ("antigravity.03", "Agent 03", "tools", "task_result", "完成安装向导。", 16, "wizard"),
+        ("codex.05", "Codex 05", "tools", "checkout", "已整理命令行帮助示例。", 96),
+        ("claude.04", "Claude Code 04", "tools", "task_result", "完成配置校验测试。", 1520, "config"),
         ("agent.ci", "CI", "atlas", "task_result", "完成地图渲染基准测试。", 21, "bench"),
         ("runner.map", "渲染作业", "atlas", "activity", "正在渲染示例区域。", 1, None, "codex.01"),
     ]:

@@ -1,0 +1,33 @@
+name: Deployment check
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Start a fresh instance and verify login, storage and restart
+        shell: bash
+        run: |
+          set -eu
+          export CW_ADMIN_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          trap 'docker compose down' EXIT
+          docker compose config --quiet
+          docker compose up -d --build --wait --wait-timeout 90
+          python3 tests/deployment_smoke.py create
+          docker compose up -d --force-recreate --wait --wait-timeout 90
+          python3 tests/deployment_smoke.py verify
+      - name: Exercise local dashboard and connector protocols
+        run: |
+          python3 -m unittest discover -s tests
+          python3 tests/smoke.py
+          python3 tests/channel_smoke.py --http-only
+          python3 tests/supervisor_smoke.py
+          python3 tests/console_smoke.py

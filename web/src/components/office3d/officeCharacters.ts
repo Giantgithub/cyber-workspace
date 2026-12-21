@@ -462,16 +462,16 @@ export function createWoodFloorTexture(night: boolean): THREE.CanvasTexture {
   canvas.height = 512;
   const ctx = canvas.getContext("2d");
   if (ctx) {
-    ctx.fillStyle = night ? "#4a4038" : "#f4eee4";
+    ctx.fillStyle = night ? "#4a4038" : "#f8f8f8";
     ctx.fillRect(0, 0, 512, 512);
     const plankH = 32;
     for (let y = 0; y < 512; y += plankH) {
       const shade = ((y / plankH) % 3) * (night ? 4 : 4);
       ctx.fillStyle = night
         ? `rgb(${76 + shade}, ${66 + shade}, ${58 + shade})`
-        : `rgb(${245 - shade}, ${239 - shade}, ${229 - shade})`;
+        : `rgb(${248 - shade}, ${248 - shade}, ${247 - shade})`;
       ctx.fillRect(0, y, 512, plankH - 1);
-      ctx.fillStyle = night ? "rgba(25,20,16,0.3)" : "rgba(185,172,155,0.24)";
+      ctx.fillStyle = night ? "rgba(25,20,16,0.3)" : "rgba(178,178,182,0.16)";
       ctx.fillRect(0, y + plankH - 1, 512, 1);
       const seamX = ((y * 7) % 380) + 64;
       ctx.fillRect(seamX, y, 1, plankH);
@@ -494,9 +494,9 @@ export function createWhiteTileTexture(night: boolean): THREE.CanvasTexture {
   canvas.height = 256;
   const ctx = canvas.getContext("2d");
   if (ctx) {
-    ctx.fillStyle = night ? "#384659" : "#f8fafc";
+    ctx.fillStyle = night ? "#384659" : "#f9f9fa";
     ctx.fillRect(0, 0, 256, 256);
-    ctx.strokeStyle = night ? "rgba(255,255,255,0.08)" : "rgba(148,163,184,0.2)";
+    ctx.strokeStyle = night ? "rgba(255,255,255,0.08)" : "rgba(167,167,172,0.16)";
     ctx.lineWidth = 2;
     ctx.strokeRect(0, 0, 128, 128);
     ctx.strokeRect(128, 0, 128, 128);

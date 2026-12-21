@@ -1,3 +1,4 @@
+import { english, tr } from "./locale";
 import type {
   CyberGroupId,
   CyberWorkspaceSnapshot,
@@ -107,7 +108,7 @@ export function diffWorkspaceSnapshots(
         actor: desk.name,
         project_name: desk.project_name,
         project_color: desk.project_color,
-        message: `${desk.name} 入座 ${desk.group_label} · ${desk.project_name}`,
+        message: (english ? `${desk.name} joined ${desk.group_label} · ${desk.project_name}` : `${desk.name} 入座 ${desk.group_label} · ${desk.project_name}`),
         at: desk.last_active_at || next.server_time,
       });
     } else if (desk.explicit_wait && (!prior || !prior.explicit_wait)) {
@@ -118,7 +119,7 @@ export function diffWorkspaceSnapshots(
         actor: desk.name,
         project_name: desk.project_name,
         project_color: desk.project_color,
-        message: `${desk.name} 正在等你确认`,
+        message: (english ? `${desk.name} needs your input` : `${desk.name} 正在等你确认`),
         at: desk.last_active_at || next.server_time,
       });
     } else if (desk.has_active_job && (!prior || !prior.has_active_job)) {
@@ -128,7 +129,7 @@ export function diffWorkspaceSnapshots(
         actor: desk.name,
         project_name: desk.project_name,
         project_color: desk.project_color,
-        message: `${desk.name} 挂载了后台作业 ${desk.jobs[0]?.name || ""}`.trim(),
+        message: (english ? `${desk.name} added a job: ${desk.jobs[0]?.name || ""}` : `${desk.name} 挂载了后台作业 ${desk.jobs[0]?.name || ""}`).trim(),
         at: desk.last_active_at || next.server_time,
       });
     }
@@ -162,10 +163,10 @@ export function diffWorkspaceSnapshots(
           project_name: landed.project_name,
           project_color: landed.project_color,
           message: isTimeout
-            ? `${landed.name} 超过 30 分钟无更新，已自动转入离线队列`
+            ? (english ? `${landed.name} moved to the queue after 30 minutes of inactivity` : `${landed.name} 超过 30 分钟无更新，已自动转入离线队列`)
             : isCompleted
-              ? `${landed.name} 完工签退 · 已计入统计`
-              : `${landed.name} 已签退离座`,
+              ? (english ? `${landed.name} completed a task` : `${landed.name} 完工签退 · 已计入统计`)
+              : (english ? `${landed.name} signed out` : `${landed.name} 已签退离座`),
           at: landed.last_active_at || next.server_time,
         });
       }
@@ -184,15 +185,15 @@ export function diffWorkspaceSnapshots(
 }
 
 export function formatRelativeAge(ageSeconds?: number | null): string {
-  if (ageSeconds == null || !Number.isFinite(ageSeconds)) return "时间未知";
+  if (ageSeconds == null || !Number.isFinite(ageSeconds)) return tr("时间未知", "Unknown time");
   const clamped = Math.max(0, Math.floor(ageSeconds));
-  if (clamped < 60) return "刚刚";
+  if (clamped < 60) return tr("刚刚", "Just now");
   const mins = Math.floor(clamped / 60);
-  if (mins < 60) return `${mins} 分钟前`;
+  if (mins < 60) return (english ? `${mins}m ago` : `${mins} 分钟前`);
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours} 小时前`;
+  if (hours < 24) return (english ? `${hours}h ago` : `${hours} 小时前`);
   const days = Math.floor(hours / 24);
-  return `${days} 天前`;
+  return (english ? `${days}d ago` : `${days} 天前`);
 }
 
 /** Client-side relative age directly from absolute ISO timestamp + calibrated clock (CW/1 2.4 Appendix C). */
@@ -202,45 +203,40 @@ export function formatRelativeTimeFromIso(iso?: string | null, nowMs?: number): 
   if (Number.isNaN(dt.getTime())) return "";
   const ref = nowMs ?? Date.now();
   const diffSec = Math.max(0, Math.floor((ref - dt.getTime()) / 1000));
-  if (diffSec < 60) return "刚刚";
+  if (diffSec < 60) return tr("刚刚", "Just now");
   const mins = Math.floor(diffSec / 60);
-  if (mins < 60) return `${mins} 分钟前`;
+  if (mins < 60) return (english ? `${mins}m ago` : `${mins} 分钟前`);
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours} 小时前`;
+  if (hours < 24) return (english ? `${hours}h ago` : `${hours} 小时前`);
   const days = Math.floor(hours / 24);
-  if (days < 7) return `${days} 天前`;
-  return dt.toLocaleDateString("zh-CN", {  month: "2-digit", day: "2-digit" });
+  if (days < 7) return (english ? `${days}d ago` : `${days} 天前`);
+  return dt.toLocaleDateString(tr("zh-CN", "en-US"), {  month: "2-digit", day: "2-digit" });
 }
 
 export function formatWaitingDurationFromIso(iso?: string | null, nowMs?: number): { text: string; stale: boolean } {
-  if (!iso) return { text: "等待中", stale: false };
+  if (!iso) return { text: tr("等待中", "Waiting"), stale: false };
   const dt = new Date(iso);
-  if (Number.isNaN(dt.getTime())) return { text: "等待中", stale: false };
+  if (Number.isNaN(dt.getTime())) return { text: tr("等待中", "Waiting"), stale: false };
   const ref = nowMs ?? Date.now();
   const diffSec = Math.max(0, Math.floor((ref - dt.getTime()) / 1000));
   const mins = Math.floor(diffSec / 60);
   const stale = mins >= 30;
-  if (diffSec < 60) return { text: "刚刚发起等待", stale: false };
-  if (mins < 60) return { text: `已等待 ${mins} 分钟${stale ? " · 久未更新" : ""}`, stale };
+  if (diffSec < 60) return { text: tr("刚刚发起等待", "Just started waiting"), stale: false };
+  if (mins < 60) return { text: (english ? `Waiting ${mins}m${stale ? " · stale" : ""}` : `已等待 ${mins} 分钟${stale ? " · 久未更新" : ""}`), stale };
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return { text: `已等待 ${hours} 小时${stale ? " · 久未更新" : ""}`, stale };
-  return { text: `已等待 ${Math.floor(hours / 24)} 天 · 久未更新`, stale: true };
+  if (hours < 24) return { text: (english ? `Waiting ${hours}h${stale ? " · stale" : ""}` : `已等待 ${hours} 小时${stale ? " · 久未更新" : ""}`), stale };
+  return { text: (english ? `Waiting ${Math.floor(hours / 24)}d · stale` : `已等待 ${Math.floor(hours / 24)} 天 · 久未更新`), stale: true };
 }
 
 export function formatLocalDateTime(iso?: string | null): string {
-  if (!iso) return "暂无时间记录";
+  if (!iso) return tr("暂无时间记录", "No timestamp");
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return String(iso);
-  return `${dt.toLocaleString("zh-CN", {
-    
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  })} (本地时间)`;
+  const formatted = dt.toLocaleString(tr("zh-CN", "en-US"), {
+    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit",
+    minute: "2-digit", second: "2-digit", hour12: false,
+  });
+  return formatted + tr(" (本地时间)", " (local time)");
 }
 
 /** Formats the CW/1 2.4 two-line card copy using client-calibrated live clock (zero Notion writes). */
@@ -271,7 +267,7 @@ export function formatWorkstationCardLines(
   }
   const rel = formatRelativeTimeFromIso(ts, nowMs);
   if (mode === "updated") {
-    const suffix = rel === "刚刚" ? "刚刚更新" : `${rel}更新`;
+    const suffix = rel === tr("刚刚", "Just now") ? tr("刚刚更新", "Just updated") : (english ? `Updated ${rel}` : `${rel}更新`);
     return { primary, secondary: `${prefix} · ${suffix}`, timeTooltip };
   }
   return { primary, secondary: `${prefix} · ${rel}`, timeTooltip };
@@ -281,7 +277,7 @@ export function formatClockStamp(iso?: string | null): string {
   if (!iso) return "--:--";
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return "--:--";
-  return dt.toLocaleTimeString("zh-CN", {
+  return dt.toLocaleTimeString(tr("zh-CN", "en-US"), {
     
     hour: "2-digit",
     minute: "2-digit",
@@ -291,20 +287,20 @@ export function formatClockStamp(iso?: string | null): string {
 }
 
 export function lightBadgeText(desk: Pick<CyberWorkstation, "light" | "explicit_wait" | "reason">): string {
-  if (desk.light === "red") return "工作中";
+  if (desk.light === "red") return tr("工作中", "Working");
   if (desk.light === "blue") {
-    if (desk.explicit_wait) return "等你确认";
-    if (desk.reason === "idle_10m") return "暂无新进展";
-    if (desk.reason === "idle_after_interrupt") return "上次中断";
-    return "待命";
+    if (desk.explicit_wait) return tr("等你确认", "Needs your input");
+    if (desk.reason === "idle_10m") return tr("暂无新进展", "No recent activity");
+    if (desk.reason === "idle_after_interrupt") return tr("上次中断", "Last turn interrupted");
+    return tr("待命", "Standby");
   }
-  if (desk.reason === "progress_unverified" || desk.reason === "upstream_degraded") return "进度待核实";
-  if (desk.reason === "not_connected") return "未接入";
-  if (desk.reason === "service_paused") return "暂停服务";
-  if (desk.reason === "timeout") return "超时离线";
-  if (desk.reason === "task_result") return "已完工";
-  if (desk.reason === "unregistered_bot") return "未登记";
-  return "已签退";
+  if (desk.reason === "progress_unverified" || desk.reason === "upstream_degraded") return tr("进度待核实", "Unverified");
+  if (desk.reason === "not_connected") return tr("未接入", "Disconnected");
+  if (desk.reason === "service_paused") return tr("暂停服务", "Paused");
+  if (desk.reason === "timeout") return tr("超时离线", "Timed out");
+  if (desk.reason === "task_result") return tr("已完工", "Done");
+  if (desk.reason === "unregistered_bot") return tr("未登记", "Unregistered");
+  return tr("已签退", "Signed out");
 }
 
 function recomputeStats(snapshot: CyberWorkspaceSnapshot): CyberWorkspaceSnapshot {
@@ -403,7 +399,7 @@ export function applySandboxAction(
   const projects = snapshot.projects.filter(p => p.project_key !== "unassigned");
   const pickProject = projects[simCounter % Math.max(1, projects.length)] || {
     project_key: "sample-web",
-    display_name: "应用前端",
+    display_name: tr("应用前端", "Frontend"),
     color: "#2979C5",
   };
 
@@ -412,9 +408,9 @@ export function applySandboxAction(
     const isAg = action === "spawn_antigravity";
     const isClaude = action === "spawn_claude";
     const summaries = [
-      `正在核对 ${pickProject.display_name} 的边界条件与回归脚本。`,
-      `生成 ${pickProject.display_name} 新一轮性能对比表。`,
-      `同步 ${pickProject.display_name} 关键交付清单并检查异常项。`,
+      (english ? `Checking edge cases and tests for ${pickProject.display_name}.` : `正在核对 ${pickProject.display_name} 的边界条件与回归脚本。`),
+      (english ? `Comparing performance for ${pickProject.display_name}.` : `生成 ${pickProject.display_name} 新一轮性能对比表。`),
+      (english ? `Checking deliverables for ${pickProject.display_name}.` : `同步 ${pickProject.display_name} 关键交付清单并检查异常项。`),
     ];
 
     // Strict mutual exclusion: if a matching archived agent is waiting in the offline queue, revive it!
@@ -445,7 +441,7 @@ export function applySandboxAction(
         event: "start",
         light: "red",
         reason: "start",
-        reason_label: "工作中",
+        reason_label: tr("工作中", "Working"),
         explicit_wait: false,
         task_summary: summaries[simCounter % summaries.length],
         summary_kind: "explicit",
@@ -455,7 +451,7 @@ export function applySandboxAction(
         last_active_at: iso,
         age_seconds: 2,
         arrival_id: evId,
-        resume_note: "由沙盒演练从休眠队列再次调起入座",
+        resume_note: tr("由沙盒演练从休眠队列再次调起入座", "Restored from the demo queue"),
       };
     } else {
       const allKnownNames = new Set([
@@ -471,7 +467,7 @@ export function applySandboxAction(
           ? `Codex ${String(n).padStart(2, "0")}`
           : isAg
             ? `Antigravity ${String(n).padStart(2, "0")}`
-            : isClaude ? `Claude Code ${String(n).padStart(2, "0")}` : `扩展代理 #${n}`;
+            : isClaude ? `Claude Code ${String(n).padStart(2, "0")}` : (english ? `Agent #${n}` : `扩展代理 #${n}`);
       while (allKnownNames.has(formatName(num))) num += 1;
 
       const streamId = isCodex
@@ -485,7 +481,7 @@ export function applySandboxAction(
         event_id: `${streamId}:1`,
         name: formatName(num),
         group: isCodex ? "codex" : isAg ? "antigravity" : isClaude ? "claude" : "independent",
-        group_label: isCodex ? "Codex 组" : isAg ? "反重力组" : isClaude ? "Claude Code" : "扩展工位",
+        group_label: isCodex ? tr("Codex 组", "Codex") : isAg ? tr("反重力组", "Antigravity") : isClaude ? "Claude Code" : tr("扩展工位", "Agents"),
         source: isCodex ? "codex" : isAg ? "antigravity" : isClaude ? "claude" : "work",
         seat_id: isCodex || isAg || isClaude ? null : `flex-${simCounter}`,
         registered: true,
@@ -497,7 +493,7 @@ export function applySandboxAction(
         event: "start",
         light: "red",
         reason: "start",
-        reason_label: "工作中",
+        reason_label: tr("工作中", "Working"),
         explicit_wait: false,
         task_summary: summaries[simCounter % summaries.length],
         summary_kind: "explicit",
@@ -508,7 +504,7 @@ export function applySandboxAction(
         age_seconds: 2,
         arrival_id: `${streamId}:1`,
         project_path: null,
-        resume_note: "由沙盒演练触发的新工位入座",
+        resume_note: tr("由沙盒演练触发的新工位入座", "Added in the demo"),
         jobs: [],
         has_active_job: false,
       };
@@ -553,9 +549,9 @@ export function applySandboxAction(
       event: "wait",
       light: "blue",
       reason: "wait",
-      reason_label: "等你确认",
+      reason_label: tr("等你确认", "Needs your input"),
       explicit_wait: true,
-      task_summary: `已生成 ${target.project_name} 中间方案，等待你确认是否继续执行。`,
+      task_summary: (english ? `Draft ready for ${target.project_name}. Waiting for approval.` : `已生成 ${target.project_name} 中间方案，等待你确认是否继续执行。`),
       last_active_at: iso,
       age_seconds: 1,
     };
@@ -601,12 +597,12 @@ export function applySandboxAction(
       event: isTimeout ? "activity" : "task_result",
       light: "grey",
       reason: isTimeout ? "timeout" : "task_result",
-      reason_label: isTimeout ? "30 分钟无新证据（超时离线）" : "提交结论并签退",
+      reason_label: isTimeout ? tr("30 分钟无新证据（超时离线）", "Inactive for 30 minutes") : tr("提交结论并签退", "Submitted and signed out"),
       explicit_wait: false,
       result: isTimeout ? null : "completed",
       task_summary: isTimeout
         ? target.task_summary
-        : `已完成 ${target.project_name} 本轮交付并提交签退。`,
+        : (english ? `Finished work on ${target.project_name} and signed out.` : `已完成 ${target.project_name} 本轮交付并提交签退。`),
       last_active_at: iso,
       age_seconds: isTimeout ? 1860 : 5,
     };
@@ -667,16 +663,16 @@ export function applySandboxAction(
     if (!target) return snapshot;
     const job = {
       job_id: `runner.demo.r${simCounter}`,
-      name: `远程测试 #${simCounter % 90 + 10}`,
+      name: (english ? `Remote test #${simCounter % 90 + 10}` : `远程测试 #${simCounter % 90 + 10}`),
       parent_stream: target.thread_id,
       project_key: target.project_key,
       status: "working" as const,
       reported_status: "working",
       light: "red" as const,
       reason: "activity",
-      reason_label: "工作中",
+      reason_label: tr("工作中", "Working"),
       stale_progress: false,
-      summary: `远程作业运行中（独立进度追踪，不占工位）。`,
+      summary: tr("远程作业运行中（独立进度追踪，不占工位）。", "Remote job in progress."),
       task_id: target.task_id,
       result: null,
       last_active_at: iso,

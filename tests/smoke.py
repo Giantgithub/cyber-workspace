@@ -97,7 +97,7 @@ def run():
                 "summary": "运行代码评审。",
             }
             for _ in range(2):
-                command("-m", "extensions.grok", data=event, CW_BOT_ROLE="reviewer", **remote)
+                command("-m", "extensions.agent", data=event, CW_BOT_ROLE="reviewer", **remote)
             archive = get(api + "/archive")["items"]
             assert len(archive) == 4 and "IGNORE_TEST_BODY" not in json.dumps(archive)
             live = get(api)
@@ -202,7 +202,7 @@ def run():
             command("cyberctl", "drain", **remote)
             assert get(api)["queues"]["claude"][0]["source"] == "claude"
             print(
-                "PASS: isolated demo, local delivery, authenticated HTTP, duplicate retry, Grok bridge, daily roll-up, adaptive project routing for three simulated clients"
+                "PASS: isolated demo, local delivery, authenticated HTTP, duplicate retry, generic team bridge, daily roll-up, adaptive project routing for three simulated clients"
             )
         finally:
             stop.set()

@@ -53,10 +53,13 @@ def sync(days):
         raise ValueError("CW_TRANSPORT must be notion")
     api = client["destination"]()
     api.check()
-    mirror = Local()
+    mirror_sources(client, api, Local(), client["DS"], days, verbose=True)
+
+
+def mirror_sources(client, api, mirror, sources, days, verbose=False):
     until = datetime.now(timezone.utc)
     for key, field in (("history", "created_time"), ("state", "last_edited_time")):
-        ds = client["DS"][key]
+        ds = sources[key]
         cursor = "notion." + key + "." + ds
         prev = mirror.store.get_meta(cursor)
         after = (
@@ -77,7 +80,8 @@ def sync(days):
                 raise ValueError("event conflict")
             count += 1
         mirror.store.set_meta(cursor, until.isoformat())
-        print(key, count)
+        if verbose:
+            print(key, count)
     mirror.daily()
 
 

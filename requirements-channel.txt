@@ -1,0 +1,2 @@
+# Optional WebSocket transport only. HTTP and local mode need no external package.
+websockets==15.0.1

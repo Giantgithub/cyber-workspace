@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/settings.css" />
+    <title>Sign in · Cyber Workspace</title>
+    <script defer src="/settings.js"></script>
+  </head>
+  <body>
+    <header>
+      <strong id="home">Cyber Workspace</strong>
+      <select id="language" aria-label="Language">
+        <option value="en">English</option>
+        <option value="zh">中文</option>
+      </select>
+    </header>
+    <main id="signin">
+      <svg viewBox="0 0 40 40" width="52" aria-hidden="true">
+        <rect width="40" height="40" rx="13" fill="#202024" />
+        <path
+          d="M9 14l11-6 11 6v12l-11 6-11-6ZM9 14l11 6 11-6M20 20v12"
+          stroke="white"
+          fill="none"
+          stroke-linejoin="round"
+          stroke-width="1.8"
+        />
+      </svg>
+      <h1 id="title">Sign in</h1>
+      <p id="loginHelp"></p>
+      <form id="login">
+        <label for="password" id="adminLabel">Owner key</label>
+        <input type="password" autocomplete="current-password" id="password" required minlength="32" />
+        <div id="notice" role="alert" hidden></div>
+        <button id="submit" class="primary">Sign in</button>
+      </form>
+    </main>
+  </body>
+</html>
