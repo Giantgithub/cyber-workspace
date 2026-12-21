@@ -65,7 +65,7 @@ export type CyberWorkstation = Evidence & {
   name: string;
   group: CyberGroupId;
   group_label: string;
-  source: "codex" | "antigravity" | "claude" | "team" | "agent" | "dot" | "work" | "runner";
+  source: "codex" | "antigravity" | "claude" | "team" | "agent" | "work" | "runner";
   seat_id?: string | null;
   registered: boolean;
   project_key: string;

@@ -1,4 +1,4 @@
-"""Opt-in external supervisor mailbox. Human questions in, plain text advice out."""
+"""Owner-controlled consultations and optional, advisory project monitoring."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import os
 import secrets
 import time
 
+from cw import monitor
 from cw.channel import UNSCOPED, check, clean, credentials, key
 from cw.projects import selected_summaries
 
@@ -15,6 +16,7 @@ WAIT = 15 * 60
 
 
 def init(db):
+    monitor.init(db)
     db.executescript("""
         CREATE TABLE IF NOT EXISTS supervisor_projects(project TEXT PRIMARY KEY, enabled INTEGER);
         CREATE TABLE IF NOT EXISTS supervisor_presence(id INTEGER PRIMARY KEY, seen INTEGER);
@@ -36,7 +38,7 @@ def maintain(db, now):
 
 def allowed(project):
     scope = {x.strip() for x in os.getenv("CW_SUPERVISOR_PROJECTS", "").split(",") if x.strip()}
-    return project not in UNSCOPED and (not scope or project in scope)
+    return bool(project) and project.lower() not in UNSCOPED and (not scope or project in scope)
 
 
 def configured(db=None):
@@ -59,21 +61,31 @@ def status(db, project, now):
     enabled = db.execute(
         "SELECT enabled FROM supervisor_projects WHERE project=?", (project,)
     ).fetchone()
+    granted = bool(ready and project and allowed(project) and enabled and enabled[0])
     return dict(
+        **(
+            monitor.flags(db, project)
+            if granted
+            else dict(monitor=False, read_replies=False, last_scan=None)
+        ),
         configured=ready,
         online=bool(ready and row and row[0] > now - 60),
         allowed=bool(project and allowed(project)),
-        enabled=bool(ready and project and allowed(project) and enabled and enabled[0]),
+        enabled=granted,
     )
 
 
 def api(hub, store, role, op, data):
     check(isinstance(data, dict))
-    external = op in ("take", "answer")
+    external = op in ("take", "answer") or op in monitor.EXTERNAL
     check(role == ("supervisor" if external else "control"), "forbidden", 403)
     now = int(time.time())
     with hub.tx() as db:
         check(configured(db), "supervisor_unavailable", 503)
+        if op in monitor.EXTERNAL or op in monitor.OWNER:
+            # Rule-only checks are independent of the consultation inbox heartbeat.
+            hub.maintain(db, now)
+            return monitor.api(db, store, hub, op, data, now)
         maintain(db, now)
         if external:
             db.execute("INSERT OR REPLACE INTO supervisor_presence VALUES(1,?)", (now,))
@@ -121,6 +133,7 @@ def api(hub, store, role, op, data):
         check(allowed(project), "project_disabled", 403)
         if op == "settings":
             check(isinstance(data["enabled"], bool))
+            monitor.configure(db, store, project, data)
             db.execute(
                 "INSERT OR REPLACE INTO supervisor_projects VALUES(?,?)", (project, data["enabled"])
             )

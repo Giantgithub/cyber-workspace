@@ -103,7 +103,6 @@ export function role(p: Process) {
     antigravity: "Antigravity",
     runner: tr("后台作业", "Jobs"),
     work: "Work",
-    dot: "Dot",
   };
   return names[p.source]
     ? { id: "tool:" + p.source, label: names[p.source] }

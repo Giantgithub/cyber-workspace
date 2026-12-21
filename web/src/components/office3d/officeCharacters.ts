@@ -22,7 +22,7 @@ export type CharacterRig = {
 };
 
 const SKIN_TONES = [0xfadcc6, 0xf5d1b7, 0xfbe2ce, 0xf0c9ae];
-// Rich varied warm hair tones so heads never collapse into uniform black dots from top-down
+// Rich varied warm hair tones so heads never collapse into uniform black spots from above
 const HAIR_TONES = [0x4a372d, 0x6b4c3b, 0x363b47, 0x82583d, 0x4f3d4f, 0x5c4234];
 
 function hashString(input: string): number {
@@ -262,7 +262,7 @@ export function createCharacterRig(options: {
     tie.rotation.z = Math.PI;
     tie.position.set(0, 0.78, 0.21);
     bodyPivot.add(tie);
-  } else if (options.source === "dot" || options.seatId === "team.analyst" || options.seatId === "team.writer") {
+  } else if (options.seatId === "team.analyst" || options.seatId === "team.writer") {
     // Neat top hair bun + subtle pastel hair clip
     const bun = new THREE.Mesh(new THREE.SphereGeometry(0.105, 14, 12), hairMat);
     bun.position.set(0, 0.255, -0.14);
@@ -275,7 +275,7 @@ export function createCharacterRig(options: {
     clip.rotation.x = Math.PI / 3;
     headGroup.add(clip);
   } else if (options.source === "work" || options.seatId === "team.scout") {
-    // Crisp studio cap (Night Agent / flexible worker)
+    // Crisp studio cap (flexible worker)
     const capMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5 });
     const capCrown = new THREE.Mesh(new THREE.SphereGeometry(0.282, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.45), capMat);
     capCrown.position.set(0, 0.065, 0);

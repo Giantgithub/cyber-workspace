@@ -249,3 +249,10 @@ code {
     border-radius: 16px;
   }
 }
+.watch-project {padding:16px 0;border-top:1px solid var(--line)}
+.watch-project .row {border:0}
+.watch-project .row:not(:first-child) {background:#f6f6f7;padding:12px 15px;border-radius:14px;margin-bottom:8px}
+.watch-project .row:first-child h3{font-size:18px}
+.watch-project .row>div:first-child{flex:1 1 250px}
+.watch-project .danger{font-size:12px;margin-top:5px}
+.watch-project .actions { display:flex;gap:8px;flex-wrap:wrap }

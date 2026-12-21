@@ -2,6 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, afterEach, expect, test, vi } from "vitest";
 import { CyberWorkspace } from "./CyberWorkspace";
+import { SupervisorAlerts } from "./SupervisorAlerts";
 import { computeOfficeLayout } from "./office3d/officeLayout";
 import {
   applySandboxAction,
@@ -92,13 +93,13 @@ function sampleSnapshot(): CyberWorkspaceSnapshot {
         project_path: null, jobs: [], has_active_job: false,
       },
       {
-        thread_id: "dot.cloud.slot1", seq: 3, event_id: "dot.cloud.slot1:3",
-        name: "Dot", group: "independent", group_label: "扩展工位", source: "dot",
-        seat_id: "dot", registered: true, project_key: "sample-ui", project_name: "界面设计",
+        thread_id: "agent.cloud.slot1", seq: 3, event_id: "agent.cloud.slot1:3",
+        name: "Research agent", group: "independent", group_label: "扩展工位", source: "agent",
+        seat_id: "research", registered: true, project_key: "sample-ui", project_name: "界面设计",
         project_color: "#0E9AA7", status: "working", reported_status: "working", event: "activity",
         light: "red", reason: "activity", reason_label: "工作中", explicit_wait: false,
         task_summary: "跟进今日新增需求提醒。", summary_kind: "explicit",
-        last_active_at: now, age_seconds: 90, arrival_id: "dot.cloud.slot1:1",
+        last_active_at: now, age_seconds: 90, arrival_id: "agent.cloud.slot1:1",
         project_path: null, jobs: [], has_active_job: false,
       },
     ],
@@ -168,7 +169,7 @@ function sampleSnapshot(): CyberWorkspaceSnapshot {
         { seat_id: "team.observer", name: "巡检员", role: "服务巡检", position: "bottom-4" },
       ],
       independent: [
-        { seat_id: "dot", name: "Dot", role: "外部助手", position: "pod-1" },
+        { seat_id: "research", name: "Research agent", role: "外部助手", position: "pod-1" },
         { seat_id: "work", name: "Work", role: "工作助手", position: "pod-2" },
       ],
     },
@@ -248,12 +249,12 @@ test("shows readable 503 state in live mode and switches cleanly to interactive 
   // Switch to sandbox demo mode
   fireEvent.click(screen.getByRole("button", { name: /进入沙盒演练预览 2\.5D 大屏/ }));
 
-  // Verify T13 elements: >3 Codex desks, Boss Office, Team table with 协调员, Dot, 4 queues, stats without quota
+  // Verify T13 elements: >3 Codex desks, Boss Office, Team table with 协调员, research agent, 4 queues, stats without quota
   expect(await screen.findByText("主控室")).toBeInTheDocument();
   expect(screen.getByText("Codex 04")).toBeInTheDocument();
   expect(screen.getByText("协调员")).toBeInTheDocument();
   expect(screen.getByText("调度员")).toBeInTheDocument();
-  expect(screen.getByText("Dot")).toBeInTheDocument();
+  expect(screen.getByText("Research agent")).toBeInTheDocument();
   expect(screen.getByText("Codex 队列")).toBeInTheDocument();
   expect(screen.getByText("Antigravity 队列")).toBeInTheDocument();
   expect(screen.getByText("Claude Code 队列")).toBeInTheDocument();
@@ -435,4 +436,41 @@ test("a scheduled rest keeps the background job active and doesn't fabricate act
   expect(resumed.workstations.find(w=>w.thread_id===desk.thread_id)?.status).toBe("working");
   expect(resumed.stats.today_completed).toBe(data.stats.today_completed);
   expect(resumed.recent_events).toEqual(data.recent_events);
+});
+
+test("Supervisor alerts navigate to a project and acknowledge only the selected notice", async () => {
+  const openProject = vi.fn();
+  const notice = {id:"alert-1",kind:"waiting",project_key:"alpha",actor:"Reviewer",at:new Date().toISOString(),
+    summary:"Review the draft",advice:"<b>Review</b>"};
+  const calls: string[]=[];
+  let visible=true;
+  vi.stubGlobal("fetch",vi.fn(async (path:string,options:RequestInit={})=>{
+    calls.push(path);
+    if(path.endsWith("/session")) return {ok:true,json:async()=>({owner:true})};
+    if(path.endsWith("/supervisor/alerts")) return {ok:true,json:async()=>({
+      projects:[{project_key:"alpha",last_scan:123}],items:visible?[notice]:[],
+    })};
+    if(path.endsWith("/supervisor/dismiss") && options.method==="POST" &&
+       options.body===JSON.stringify({id:notice.id})) {
+      visible=false;
+      return {ok:true};
+    }
+    return {ok:false};
+  }));
+  render(<SupervisorAlerts openProject={openProject}/>);
+  const panel = await screen.findByRole("region",{name:/主管提醒|Supervisor alerts/});
+  expect(within(panel).getByText("<b>Review</b>")).toBeVisible();
+  fireEvent.click(within(panel).getByRole("button",{name:/查看项目|View project/}));
+  expect(openProject).toHaveBeenCalledWith("alpha");
+  fireEvent.click(within(panel).getByRole("button",{name:/标为已读|Mark read/}));
+  await waitFor(()=>expect(within(panel).queryByText(notice.summary)).toBeNull());
+  expect(calls.filter(p=>p.includes("/channel/"))).toEqual(["/api/cyber-workspace/channel/supervisor/dismiss"]);
+});
+
+test("Unprotected previews never load the owner's inbox",async()=>{
+  const fetcher=vi.fn(async()=>({ok:true,json:async()=>({owner:false})}));
+  vi.stubGlobal("fetch",fetcher);
+  render(<SupervisorAlerts openProject={vi.fn()}/>);
+  await waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole("region",{name:/主管提醒|Supervisor alerts/})).toBeNull();
 });

@@ -19,7 +19,7 @@ DAILY_RULE_VERSION = "cw-daily/2.3.2"
 DAILY_SUMMARY_MAX_CHARS = 160
 
 CW_EVENT_SELECT_OPTIONS: dict[str, tuple[str, ...]] = {
-    "source": ("codex", "antigravity", "claude", "agent", "team", "dot", "work", "runner"),
+    "source": ("codex", "antigravity", "claude", "agent", "team", "work", "runner"),
     "event": (
         "start",
         "activity",

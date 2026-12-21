@@ -6,7 +6,7 @@ from pathlib import Path
 
 from cw.engine import Local, apply_roster, demo
 from cw.store import compute_effective_state
-from extensions.grok import convert
+from extensions.agent import convert
 from extensions.notion import fetch_window
 
 
@@ -100,7 +100,7 @@ class Server(unittest.TestCase):
         with self.assertRaises(ValueError):
             convert(dict(data, prompt="must not be sent"), "reviewer")
         apply_roster(
-            self.store, [{"role_id": "reviewer", "name": "Reviewer", "streams": ["grok.reviewer"]}]
+            self.store, [{"role_id": "reviewer", "name": "Reviewer", "streams": ["team.reviewer"]}]
         )
         self.app.send("history", role)
         self.assertEqual(self.app.snapshot()["stats"]["resident_busy"], 1)

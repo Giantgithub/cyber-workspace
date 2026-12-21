@@ -131,6 +131,9 @@ class Handler(BaseHTTPRequestHandler):
         app = self.server.app
         if u.path == "/healthz":
             return self.respond(200, {"ready": True})
+        if u.path.startswith("/api/") and self.headers.get("Authorization"):
+            # Connector bearer tokens are scoped to the POST API, never to dashboard GET routes.
+            return self.respond(403, {"detail": "forbidden"})
         if u.path == API + "/session":
             return self.respond(
                 200, {"protected": bool(self.server.sessions.token), "owner": self.owner()}
@@ -158,6 +161,9 @@ class Handler(BaseHTTPRequestHandler):
                             key=name,
                             name=project["display_name"],
                             supervisor=flags["enabled"],
+                            monitor=flags["monitor"],
+                            read_replies=flags["read_replies"],
+                            last_scan=flags["last_scan"],
                             can_ask=flags["allowed"] and flags["configured"],
                             replies=name not in off and name not in channel.UNSCOPED,
                             scoped=name not in channel.UNSCOPED,
@@ -190,6 +196,16 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, KeyError, OverflowError):
                 return self.respond(400, {"detail": "invalid_request"})
             return self.respond(200, items)
+        if u.path == API + "/supervisor/alerts":
+            if not self.owner():
+                return self.respond(401, {"detail": "owner_required"})
+            try:
+                result = supervisor.api(self.server.channel, app.store, "control", "inbox", {})
+            except channel.Fault as exc:
+                if exc.status != 503:
+                    return self.respond(exc.status, {"detail": str(exc)})
+                result = {"items": [], "projects": []}
+            return self.respond(200, result)
         if u.path == API + "/supervisor":
             with self.server.channel.tx() as db:
                 info = supervisor.status(db, args.get("project_key"), int(time.time()))

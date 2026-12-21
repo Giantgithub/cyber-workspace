@@ -6,7 +6,7 @@ import secrets
 import sys
 import tempfile
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -97,10 +97,67 @@ def run():
             assert (
                 post("supervisor/history", owner, project)["items"][0]["answer"] == "Review totals"
             )
+            assert not post("supervisor/projects", external)["enabled_projects"]
+            post("supervisor/settings", owner, dict(project, enabled=True, monitor=True))
+            view = post("supervisor/projects", external)
+            assert view["enabled_projects"] == ["public"] and "private" not in str(view)
+            scope = dict(project, stream_id="public")
+            assert (
+                post("supervisor/milestones", external, scope)["items"][0]["event_id"] == "public:1"
+            )
+            post("supervisor/reply", external, scope, 403)
+            post("supervisor/scan", viewer, {}, 403)
+            post("supervisor/dismiss", external, {}, 403)
+            post("supervisor/alerts", external, {"id": "fake"}, 404)
+            post(
+                "supervisor/settings", external, dict(project, enabled=True, read_replies=True), 403
+            )
+            post("supervisor/projects", external, dict(project_key="private"), 403)
+            for path in (
+                "/projects",
+                "/project-history?project_key=private&stream_id=private",
+                "/supervisor/alerts",
+            ):
+                try:
+                    with urlopen(
+                        Request(root + path, headers={"Authorization": "Bearer " + external}),
+                        timeout=4,
+                    ):
+                        raise AssertionError("supervisor accessed owner route")
+                except HTTPError as exc:
+                    assert exc.code == 403
+                    exc.close()
+            from extensions.supervisor import patrol
+
+            assert patrol(root[: -len(API)], external) == 0
+            os.environ["CW_SUPERVISOR_WAIT_MINUTES"] = "1"
+            server.app.send(
+                "history",
+                dict(
+                    e,
+                    **dict(
+                        project,
+                        stream_id="public",
+                        event_id="public:2",
+                        seq=2,
+                        status="standby",
+                        event="wait",
+                        summary="Waiting for input",
+                        at=(datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat(),
+                    ),
+                ),
+            )
+            assert patrol(root[: -len(API)], external) == 1
+            assert patrol(root[: -len(API)], external) == 0
+            alert = post("supervisor/inbox", owner)["items"][0]
+            assert alert["kind"] == "waiting"
+            post("supervisor/dismiss", owner, dict(id=alert["id"]))
+            assert not post("supervisor/inbox", owner)["items"]
             post("supervisor/settings", owner, dict(project, enabled=False))
+            assert not post("supervisor/projects", external)["enabled_projects"]
             assert not get("/supervisor?project_key=public")["enabled"]
             print(
-                "PASS: project history, disabled by default, owner opt-in, scoped external handoff, reply and pause"
+                "PASS: project history, disabled by default, owner opt-in, scoped external handoff, reply, patrol, alerts, dismissal and pause"
             )
         finally:
             server.shutdown()

@@ -1,8 +1,8 @@
 # Cyber Workspace
 
-**English** · [简体中文](README.zh-CN.md) · [Deployment guide](docs/hosting.md) · [Connectors](docs/connectors.md) · [Download v0.4.1](https://github.com/Giantgithub/cyber-workspace/archive/refs/tags/v0.4.1.zip)
+**English** · [简体中文](README.zh-CN.md) · [Deployment guide](docs/hosting.md) · [Connectors](docs/connectors.md) · [Download v0.4.2](https://github.com/Giantgithub/cyber-workspace/archive/refs/tags/v0.4.2.zip)
 
-> **New in v0.4.1** · [Long-running work and scheduled rest](docs/presence.md). Track the last progress update, execution checks and planned wake time separately. A quiet session stays visible while its status is unverified. Upgrade the server and collector together. Try **Demo → Long task demo** without a model.
+> **New in v0.4.2** · [Optional project monitoring](docs/monitor.md). Let an external supervisor flag overdue requests, missed wake signals, interrupted jobs and results ready for review. Routine checks use no model. Upgrading keeps monitoring and reply access off until you enable them for each project.
 
 A self-hosted workspace for AI sessions that started in different tools, projects and weeks. Keep working in your usual client. Open the office to see who needs your attention, or return to a project to find the thread that produced a result.
 
@@ -33,7 +33,8 @@ Each project keeps an index of current and past sessions. Select a portrait to f
 - **Office** shows work as it happens. A character can sit down, work, ask for input or leave. Project colors are shared across tools.
 - **Projects** groups registered roles and their sessions. A thread that moves to another project keeps its earlier activity under the original project.
 - **Messages** opens the latest available final reply on demand. On supported sessions, you can send a follow-up from a phone or desktop and check its receipt.
-- **Supervisor** is optional. Select up to eight updates and ask an external advisor. It receives just the question and selected summaries. It cannot issue commands.
+- **Supervisor** is optional. Ask a question with up to eight selected updates or enable periodic checks in **Settings → Supervisor**. Reply access needs a separate grant. The supervisor cannot send instructions or approve actions.
+- [Long-running work](docs/presence.md) tracks activity, execution evidence and scheduled wakes separately. Try **Demo → Long task demo** without a model.
 
 ## Connect real work
 
@@ -56,7 +57,7 @@ The hosted dashboard cannot see your computer by itself. Install the collector o
    These commands print JSON. Review and merge only the relevant configuration in your client. Do not overwrite existing hooks or install the same hook twice. See [client setup](docs/connectors.md#client-hooks).
 4. Start a task in that project. Choose **Live**. Confirm the right project and device appear, then check a completed turn in **Messages**. For a single-machine Python setup, the local server already consumes its own queue. Skip remote pairing when the collector and server share a local data directory.
 
-## What works in v0.4.1
+## What works in v0.4.2
 
 | Client | Status and projects | Replies and control |
 |---|---|---|
@@ -66,6 +67,16 @@ The hosted dashboard cannot see your computer by itself. Install the collector o
 | Other agents and tools | Event API, fixed roles or local adapter | Bind the adapter to its original turn to receive instructions and acknowledge them. |
 
 Sending a message requires a compatible, online receiver. A device can receive a queued instruction without the agent accepting it. An accepted instruction is not evidence that the task succeeded. If a laptop sleeps, the server shows the last synchronized information.
+
+## Monitor selected projects
+
+In **Settings → Supervisor**, issue a dedicated key. Enable questions and start monitoring for the projects you choose. Run the connector from the release folder on an always-on machine, replacing the sample URL. Enter the key when prompted.
+
+```sh
+python3 -m extensions.supervisor --workspace https://workspace.example --monitor-only
+```
+
+Checks run immediately and then every 20 minutes. The live office shows alerts and the last check time. The [monitor guide](docs/monitor.md) covers custom connectors, permissions and alert rules.
 
 ## Connect other systems
 

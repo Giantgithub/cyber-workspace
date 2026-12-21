@@ -2,6 +2,7 @@ import {EvidenceFacts} from "./EvidenceFacts";
 import {runtimeLabel} from "../presence";
 import { ProjectSpace } from "./ProjectSpace";
 import { Supervisor } from "./Supervisor";
+import { SupervisorAlerts } from "./SupervisorAlerts";
 import { demoProjects, getData, type Project, type Process } from "../projects";
 import { english, tr, localizeSnapshot } from "../locale";
 import {
@@ -130,8 +131,7 @@ function avatarGlyph(name: string, source: CyberWorkstation["source"]): string {
     return num ? `A${num[0]}` : "AG";
   }
   if (source === "claude") return "CC";
-  if (source === "dot") return "DT";
-  if (source === "work") return clean.toLowerCase().includes("night") ? "NA" : "WK";
+  if (source === "work") return "WK";
   if (/[\u4e00-\u9fa5]/.test(clean)) return clean.slice(0, 2);
   return clean.slice(0, 2).toUpperCase();
 }
@@ -149,7 +149,6 @@ function sourceLabel(source: CyberWorkstation["source"]): string {
     case "antigravity": return "Antigravity";
     case "team": return tr("常驻助手", "Resident assistant");
     case "agent": return "Agent";
-    case "dot": return "Dot";
     case "work": return tr("Work / 扩展", "Extension");
     case "runner": return tr("后台作业", "Background job");
   }
@@ -932,6 +931,7 @@ export function CyberWorkspace({ active, onLanguage }: { active: boolean; onLang
           </button>
         </div>
       </div>
+      {mode==="live" && active && <SupervisorAlerts openProject={key=>{ setProjectKey(key); setView("projects"); setFetchBoard(n=>n+1); }} />}
       {supervisor&&<Supervisor context={supervisor} demo={mode==="demo"} projects={projectList} close={()=>setSupervisor(undefined)}
         openProjects={()=>{setSupervisor(undefined);switchMode("live");setView("projects")}}/>}
       {projectView ? <ProjectSpace key={mode} projects={projectList} selected={selectedProject}

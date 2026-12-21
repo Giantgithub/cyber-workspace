@@ -1,4 +1,4 @@
-# Long-running work and scheduled rest · v0.4.1
+# Long-running work and scheduled rest
 
 [简体中文](presence.zh-CN.md) · [Home](../README.md)
 

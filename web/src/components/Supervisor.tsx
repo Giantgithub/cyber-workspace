@@ -3,7 +3,16 @@ import { ArrowUpRight, CircleHelp, Link2, Pause, Send, Users, X } from "lucide-r
 import { tr, english } from "../locale";
 import { getData, projectApi, type Process, type Project } from "../projects";
 
-type Status = { owner?: boolean; configured: boolean; enabled: boolean; allowed: boolean; online: boolean };
+type Status = {
+  monitor?: boolean;
+  read_replies?: boolean;
+  last_scan?: number;
+  owner?: boolean;
+  configured: boolean;
+  enabled: boolean;
+  allowed: boolean;
+  online: boolean;
+};
 type Note = { id: string; state: string; created: number; question: string; answer?: string };
 type Ask = { project?: Project; threads: Process[] };
 
@@ -135,8 +144,8 @@ export function Supervisor({
           pending &&
           !confirm(
             tr(
-              "暂停会取消待答问题，已读内容无法撤回。继续吗？",
-              "Pausing cancels open questions. Already read data cannot be recalled. Continue?",
+              "暂停会取消待答问题，停止巡检并清除提醒。已读取的内容无法收回。继续吗？",
+              "Pausing cancels open questions and clears monitoring and alerts. Already shared data cannot be recalled. Continue?",
             ),
           )
         )
@@ -180,8 +189,8 @@ export function Supervisor({
         </header>
         <p>
           {tr(
-            "主管由你从外部接入，赛博工位不内置模型。你可以独立管理所有项目，也可以选几条进程向主管征求建议。",
-            "Bring your own external supervisor. No model is included. Manage projects on your own or share selected updates for advice.",
+            "主管由你从外部接入。可只接受你的提问，也可按项目托管巡检。主管不会替你下发指令或审批。",
+            "Connect an optional external supervisor for questions or project monitoring. It cannot send instructions or approve actions.",
           )}
         </p>
         <div className="pv-connection">
@@ -191,9 +200,30 @@ export function Supervisor({
             : !status.configured
               ? tr("未接入 · 可选", "Not configured · Optional")
               : status.online
-                ? tr("外部主管在线", "Supervisor online")
-                : tr("已配置 · 等待外部连接", "Configured · Waiting for connection")}
+                ? tr("咨询连接在线", "Questions connected")
+                : tr("等待咨询连接", "Waiting for question connector")}
         </div>
+        {status?.configured && !demo && (
+          <div className="pv-current">
+            <strong>
+              {status.monitor ? tr("已托管巡检", "Monitoring enabled") : tr("未托管", "Monitoring off")}
+            </strong>
+            <p>
+              {status.read_replies
+                ? tr("允许按需读取最新最终回复", "Latest replies allowed on demand")
+                : tr("主管无法读取回复正文", "Final replies are private")}
+            </p>
+            {status.last_scan && (
+              <p>
+                {tr("最近巡检 · ", "Last check · ")}
+                {new Date(status.last_scan * 1000).toLocaleString(english ? "en-US" : "zh-CN")}
+              </p>
+            )}
+            <a href="/settings.html#supervisor">
+              {tr("管理托管与正文权限", "Manage monitoring & replies")}
+            </a>
+          </div>
+        )}
         <details open={!status?.configured}>
           <summary>
             <CircleHelp size={15} />
@@ -217,8 +247,8 @@ export function Supervisor({
             </li>
             <li>
               {tr(
-                "在实时项目中按需启用。你选择的摘要仅在发送问题时共享。主管不能直接控制工位。",
-                "Enable per live project. Only submitted summaries are shared. The supervisor cannot control workers.",
+                "按项目启用咨询。托管巡检和最新回复正文需要另外授权。",
+                "Enable questions per project. Monitoring and reading replies require separate permissions.",
               )}
             </li>
           </ol>
@@ -355,8 +385,8 @@ export function Supervisor({
                         {!status.online && (
                           <p className="pv-muted">
                             {tr(
-                              "主管离线，问题最多等待 15 分钟。",
-                              "Offline. Questions expire after 15 minutes.",
+                              "尚未检测到咨询连接，问题最多等待 15 分钟。",
+                              "No consultation connection yet. Questions expire after 15 minutes.",
                             )}
                           </p>
                         )}

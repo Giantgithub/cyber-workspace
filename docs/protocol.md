@@ -25,7 +25,7 @@
 }
 ```
 
-`source` 取 codex、antigravity、claude、agent、team、work、dot、runner。agent 用作普通扩展，team 用作名册绑定的固定成员，runner 表示挂在父工位旁边的独立作业。只有 runner 提供 parent_stream。summary_kind 取 explicit、rule 或 fallback。项目、会话和任务标识只使用 ASCII 字母、数字、下划线、点和短横线。工位显示名不超过 32 字，摘要不超过 80 字。
+`source` 取 codex、antigravity、claude、agent、team、work、runner。agent 用作普通扩展，team 用作名册绑定的固定成员，runner 表示挂在父工位旁边的独立作业。只有 runner 提供 parent_stream。summary_kind 取 explicit、rule 或 fallback。项目、会话和任务标识只使用 ASCII 字母、数字、下划线、点和短横线。工位显示名不超过 32 字，摘要不超过 80 字。
 
 | event | status | 含义 |
 |---|---|---|
@@ -34,7 +34,7 @@
 | interrupt、checkout | offline | 中断或签退，不计成功 |
 | task_result | offline | 同时提交 task_id 和 result，结果可为 completed、failed、cancelled |
 
-同一工位的 event_id 等于 stream_id、英文冒号和 seq 的拼接。最大 seq 决定当前展示。迟到事件可补入历史，不能覆盖更新的状态。重复 ID 内容冲突时需复核。v0.4.1 中，工作事件满 10 分钟没有新证据时显示暂无进度上报，满 30 分钟显示状态待核实。明确的等待确认保持到收到后续事件。独立观察信息按[运行状态协议](presence.zh-CN.md)处理。常驻成员保留席位。时间由事件实际发生时刻决定。
+同一工位的 event_id 等于 stream_id、英文冒号和 seq 的拼接。最大 seq 决定当前展示。迟到事件可补入历史，不能覆盖更新的状态。重复 ID 内容冲突时需复核。自 v0.4.1 起，工作事件满 10 分钟没有新证据时显示暂无进度上报，满 30 分钟显示状态待核实。明确的等待确认保持到收到后续事件。独立观察信息按[运行状态协议](presence.zh-CN.md)处理。常驻成员保留席位。时间由事件实际发生时刻决定。
 
 任务结果按项目和任务编号去重。要统计正式完成数，先在接收端登记负责的工位，再由责任方发出 task_result。只签退或只上报了状态表的结果不计完成。
 

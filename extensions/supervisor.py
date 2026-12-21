@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import time
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener
 
@@ -86,31 +87,64 @@ def secret(name, prompt):
     return value.strip()
 
 
+def patrol(server, token):
+    """One low-frequency pass. No model calls or reply-body requests, even on anomalies."""
+    changes = post(server + PREFIX + "scan", token, {})
+    count = 0
+    for item in changes["items"]:
+        try:
+            r = post(server + PREFIX + "alerts", token, {"id": item["id"]})
+            count += int(r["created"])
+        except HTTPError as exc:
+            # A human may have resolved or revoked the item after the scan.
+            if exc.code not in (404, 409):
+                raise
+    return count
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", required=True, help="Workspace origin")
-    parser.add_argument("--endpoint", required=True, help="Full trusted Chat Completions endpoint")
-    parser.add_argument("--model", required=True)
+    parser.add_argument("--endpoint", help="Full trusted Chat Completions endpoint")
+    parser.add_argument("--model")
     parser.add_argument("--once", action="store_true")
+    parser.add_argument(
+        "--monitor-only",
+        action="store_true",
+        help="Run only deterministic project checks, without a model or consultation inbox",
+    )
+    parser.add_argument(
+        "--interval-minutes", type=int, choices=range(15, 31), default=20, metavar="15-30"
+    )
     args = parser.parse_args()
     server = endpoint(args.workspace, server=True)
-    url = endpoint(args.endpoint)
-    if urlsplit(server).netloc == urlsplit(url).netloc:
-        raise ValueError("The model endpoint must be separate from the workspace.")
+    if not args.monitor_only:
+        if not args.endpoint or not args.model:
+            parser.error("Provide --endpoint and --model, or use --monitor-only")
+        url = endpoint(args.endpoint)
+        if urlsplit(server).netloc == urlsplit(url).netloc:
+            raise ValueError("The model endpoint must be separate from the workspace.")
     token = secret("CW_SUPERVISOR_TOKEN", "Supervisor key from Settings (hidden): ")
-    api_key = secret(
-        "CW_MODEL_API_KEY", "Model provider API key (hidden, empty for a local provider): "
-    )
-    if not token or token == api_key:
-        raise ValueError("Use distinct workspace and provider credentials.")
-    print(
-        "Connected endpoints configured. Submitted questions and selected summaries go to the model provider.",
-        flush=True,
-    )
+    if not token:
+        raise ValueError("Missing supervisor credential")
+    if not args.monitor_only:
+        api_key = secret(
+            "CW_MODEL_API_KEY", "Model provider API key (hidden, empty for a local provider): "
+        )
+        if token == api_key:
+            raise ValueError("Use distinct credentials")
+        print("Only explicit consultations go to your model provider.", flush=True)
+    print("Monitoring opted-in projects every", args.interval_minutes, "minutes.", flush=True)
+    interval = args.interval_minutes * 60
+    next_scan = 0.0
     while True:
         try:
-            ok = process(server, token, url, api_key, args.model)
-            if ok:
+            if time.monotonic() >= next_scan:
+                next_scan = time.monotonic() + interval
+                count = patrol(server, token)
+                if count or args.once:
+                    print("Posted alerts:", count, flush=True)
+            if not args.monitor_only and process(server, token, url, api_key, args.model):
                 print("Advice delivered.", flush=True)
         except Exception as exc:
             print("Connector error:", type(exc).__name__, getattr(exc, "code", ""), file=sys.stderr)
@@ -118,7 +152,7 @@ def main():
                 return 1
         if args.once:
             return 0
-        time.sleep(15)
+        time.sleep(max(0, next_scan - time.monotonic()) if args.monitor_only else 15)
 
 
 if __name__ == "__main__":

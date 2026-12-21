@@ -205,7 +205,122 @@ function projectControls(box, supervisor) {
     return;
   }
   for (const p of list) {
-    const on = supervisor ? p.supervisor : p.replies;
+    if (supervisor) {
+      const update = async (change) => {
+        await call("/channel/supervisor/settings", { project_key: p.key, enabled: true, ...change });
+        await load();
+      };
+      const item = el("section", "", "watch-project");
+      const time = p.last_scan
+        ? new Date(p.last_scan * 1000).toLocaleString(en ? "en-US" : "zh-CN")
+        : t("No inspection yet", "尚未巡检");
+      item.append(
+        row(
+          p.name,
+          p.key + " · " + (p.monitor ? time : t("Monitoring off", "未托管")),
+          action(
+            p.supervisor ? t("Pause supervisor", "暂停主管") : t("Enable questions", "启用咨询"),
+            async () => {
+              if (
+                p.supervisor &&
+                !confirm(
+                  t(
+                    "Cancel pending questions and remove monitoring permissions and alerts?",
+                    "取消未答问题并移除本项目的托管权限和提醒？",
+                  ),
+                )
+              )
+                return;
+              await update({ enabled: !p.supervisor });
+            },
+          ),
+        ),
+      );
+      if (p.supervisor) {
+        item.append(
+          row(
+            t("Monitor progress", "托管巡检"),
+            t(
+              "Share session state and brief milestones. Alerts are advisory.",
+              "允许查看状态与里程碑摘要，只能写提醒。",
+            ),
+            action(
+              p.monitor ? t("Stop monitoring", "停止托管") : t("Start monitoring", "开启托管"),
+              async () => {
+                if (
+                  p.monitor &&
+                  !confirm(
+                    t(
+                      "Stop monitoring, remove alerts and revoke supervisor reply access?",
+                      "停止托管并清除提醒、收回主管正文权限？",
+                    ),
+                  )
+                )
+                  return;
+                await update({ monitor: !p.monitor });
+              },
+              p.monitor ? "" : "primary",
+            ),
+          ),
+        );
+      }
+      if (p.monitor) {
+        item.append(
+          row(
+            t("Read final replies", "主管读取正文"),
+            p.replies
+              ? t(
+                  "Latest final reply per session. The bundled connector skips replies during checks.",
+                  "仅允许按进程读取最新一轮最终回复。内置连接器巡检时不读取正文。",
+                )
+              : t("Enable capture in Replies first.", "请先在「回复」页开启该项目的采集。"),
+            ...(p.replies
+              ? [
+                  action(
+                    p.read_replies ? t("Revoke access", "收回权限") : t("Allow on demand", "允许按需读取"),
+                    async () => {
+                      if (
+                        !p.read_replies &&
+                        !confirm(
+                          t(
+                            "Allow this external supervisor to request the latest final reply for each session in this project?",
+                            "允许外部主管按需读取此项目各进程最新一轮的最终回复？",
+                          ),
+                        )
+                      )
+                        return;
+                      await update({ read_replies: !p.read_replies });
+                    },
+                  ),
+                ]
+              : []),
+          ),
+        );
+        if (p.replies)
+          item.append(
+            action(
+              t("Disable capture and clear replies", "关闭采集并清空正文"),
+              async () => {
+                if (
+                  !confirm(
+                    t(
+                      "Delete all stored replies for this project, including your own message history, and stop future capture? Activity records remain.",
+                      "确认清除此项目在服务器保存的所有最终回复（包括你本人可见的正文），关闭采集并收回主管正文权限？工作记录仍保留。",
+                    ),
+                  )
+                )
+                  return;
+                await call("/channel/policy", { project_key: p.key, enabled: false });
+                await load();
+              },
+              "danger",
+            ),
+          );
+      }
+      box.append(item);
+      continue;
+    }
+    const on = p.replies;
     box.append(
       row(
         p.name,
@@ -214,16 +329,14 @@ function projectControls(box, supervisor) {
           if (
             on &&
             !confirm(
-              supervisor
-                ? t("Cancel open questions for this project?", "取消此项目中尚未答复的问题？")
-                : t(
-                    "Clear all stored final replies for this project and disable capture on the next sync?",
-                    "清除该项目的已存回复，并在下次同步时停用采集？",
-                  ),
+              t(
+                "Clear all stored final replies for this project and disable capture on the next sync?",
+                "清除该项目的已存回复，并在下次同步时停用采集？",
+              ),
             )
           )
             return;
-          await call(supervisor ? "/channel/supervisor/settings" : "/channel/policy", {
+          await call("/channel/policy", {
             project_key: p.key,
             enabled: !on,
           });
@@ -264,15 +377,15 @@ function devices() {
       'python3 cyberctl register "/absolute/path/to/project" example "Example"\npython3 cyberctl hooks codex\npython3 cyberctl hooks antigravity\npython3 cyberctl hooks claude',
     ),
   );
-  const b = el("a", t("Download the v0.4.1 collector and dashboard", "下载 v0.4.1 采集器和工作台"));
-  b.href = "https://github.com/Giantgithub/cyber-workspace/archive/refs/tags/v0.4.1.zip";
+  const b = el("a", t("Download the v0.4.2 collector and dashboard", "下载 v0.4.2 采集器和工作台"));
+  b.href = "https://github.com/Giantgithub/cyber-workspace/archive/refs/tags/v0.4.2.zip";
   b.rel = "noreferrer";
   q.append(b);
   const runtime = panel(
     t("Long runs and scheduled rest", "长任务和计划休眠"),
     t(
-      "For read-only checks, use a matching 0.4.1 collector with the optional dependencies and your own CW_CODEX_SOCKET. Run this instead of the regular connection. Only loaded, matching turns are checked.",
-      "只读核查需要配套的 0.4.1 采集器、可选依赖及本人受控的 CW_CODEX_SOCKET。下方命令替代普通配对进程，只核查匹配的已加载轮次。",
+      "For read-only checks, use a matching 0.4.2 collector with the optional dependencies and your own CW_CODEX_SOCKET. Run this instead of the regular connection. Only loaded, matching turns are checked.",
+      "只读核查需要配套的 0.4.2 采集器、可选依赖及本人受控的 CW_CODEX_SOCKET。下方命令替代普通配对进程，只核查匹配的已加载轮次。",
     ),
   );
   runtime.append(
@@ -294,8 +407,8 @@ function supervisor() {
   const p = panel(
     t("External supervisor", "外部主管"),
     t(
-      "Bring an external agent or service. It can answer questions you send, but cannot issue instructions. Each project starts disabled.",
-      "可接入外部 Agent 或服务。主管只能答复你主动发出的问题，无法下发指令。各项目默认关闭。",
+      "Connect an external supervisor. Questions, project monitoring and reply access are separate permissions. The supervisor cannot send instructions or approve actions.",
+      "接入外部主管。咨询、托管巡检和读取正文分别授权。主管不能派单或代为审批。",
     ),
   );
   connector(p, "supervisor");
@@ -303,15 +416,27 @@ function supervisor() {
     code(
       location.origin +
         api +
-        "/channel/supervisor/take\n" +
-        location.origin +
-        api +
-        "/channel/supervisor/answer",
+        "/channel/supervisor/\n" +
+        "take · answer\nprojects · milestones · reply\nscan · alerts",
     ),
   );
   const guide = el("a", t("Request and response examples", "请求与答复示例"));
   guide.href = "/supervisor-guide.html";
   p.append(guide);
+  const checks = panel(
+    t("Progress checks without a model", "免模型巡检"),
+    t(
+      "On an always-on, trusted computer run this connector with the supervisor key. It checks every 20 minutes. Adjust to 15–30 minutes. Run only one connector per office.",
+      "在持续在线的可信主机上执行下方命令并输入主管密钥。默认每 20 分钟巡检，可调为 15–30 分钟。每个工作台只需运行一个连接器。",
+    ),
+  );
+  checks.append(
+    code(
+      "python3 -m extensions.supervisor --workspace " +
+        location.origin +
+        " --monitor-only --interval-minutes 20",
+    ),
+  );
   const bridgePanel = panel(
     t("Use a compatible model", "接入兼容模型"),
     t(
@@ -330,7 +455,10 @@ function supervisor() {
     projectControls(
       panel(
         t("Project access", "项目权限"),
-        t("Turn on only the projects you want to consult on.", "只启用需要咨询的项目。"),
+        t(
+          "Enable questions first. Monitoring and final replies stay off until you explicitly turn each on.",
+          "先启用项目咨询，再按需开启托管和正文权限。旧版本的咨询授权不会自动升级。",
+        ),
       ),
       true,
     );

@@ -7,7 +7,7 @@
 | 设置页 | 作用 |
 |---|---|
 | 设备 | 每台电脑使用独立 ID 和密钥，上报状态、最终回复、领取本机指令并回传回执 |
-| 主管 | 领取用户主动提交的问题并返回文本建议。每个项目默认关闭 |
+| 主管 | 回答主动提问。可单独授权托管巡检和按需读取正文。不能派单或审批 |
 | 其他系统 → 读取指定项目 | 只读限定项目的状态与最终回复，填写项目键 |
 | 其他系统 → 上报事件 | 允许可信程序跨项目写入 CW/1 状态，不能读取回复、下发指令 |
 | 回复 | 按项目关闭最终回复并确认清除已存正文 |
@@ -55,6 +55,8 @@ python3 cyberctl connect https://your-workspace.example --codex
 
 ## 外部主管
 
+只需要免模型巡检时，见[项目授权与巡检](monitor.zh-CN.md)，涵盖 `projects`、`milestones`、`reply`、`scan` 和 `alerts`。下方问答连接器也会默认每 20 分钟巡检托管项目。
+
 在「设置 → 主管」为外部程序创建独立密钥，按项目启用。已有主管的用户可以直接对接[主管协议](supervisor.md)。没有现成转接程序时，可在可信电脑上使用随包提供的连接器，连接支持 Chat Completions 的外部模型。
 
 ```sh
@@ -64,11 +66,11 @@ python3 -m extensions.supervisor --workspace https://your-workspace.example \
 
 替换两个示例地址和模型名。终端分别提示输入主管密钥和模型提供方的 API 密钥。无需认证的本机模型可以留空后者。无人值守时只向连接器注入 CW_SUPERVISOR_TOKEN 和 CW_MODEL_API_KEY。远端请用 HTTPS。用户提交问题时可能产生模型费用，空闲轮询不会调用模型。
 
-自有 Agent 通过 Bearer 主管密钥访问 `/api/cyber-workspace/channel/supervisor/` 下的两个接口。
+处理主动咨询时，自有 Agent 通过 Bearer 主管密钥访问 `/api/cyber-workspace/channel/supervisor/` 下的两个接口。
 
 - 每 10–30 秒向 take 提交空 JSON 对象。request 为 null 表示无任务。只转交项目键、问题和选定摘要给模型。
 - 向 answer 提交 id、claim、text，领取凭证仅一次有效。每项目最多一个未答问题，15 分钟过期，咨询记录保存 24 小时。
-- 主管最多收到 8 条选中摘要，不会自动读取完整回复，也不能直接调度。暂停后取消未答问题。
+- 每个问题最多附带 8 条选中摘要。主管无法派单或审批。暂停后取消未答问题。
 
 ## 外部系统和 Notion
 

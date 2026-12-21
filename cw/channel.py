@@ -323,7 +323,7 @@ class Hub:
                             latest_reply_id=latest[0] if latest and enabled else None,
                         )
                     )
-                return {"items": out, "can_control": write, "version": "0.4.1"}
+                return {"items": out, "can_control": write, "version": "0.4.2"}
             project = key(doc["project_key"])
             check(allowed(project), "forbidden", 403)
             if op == "policy":
@@ -335,6 +335,9 @@ class Hub:
                 elif not doc["enabled"]:
                     db.execute("INSERT OR IGNORE INTO disabled VALUES('',?)", (project,))
                     db.execute("DELETE FROM replies WHERE project=?", (project,))
+                    db.execute(
+                        "UPDATE supervisor_watch SET read_replies=0 WHERE project=?", (project,)
+                    )
                 return {"project_key": project, "enabled": doc["enabled"]}
             stream = key(doc["stream_id"])
             if op == "replies":

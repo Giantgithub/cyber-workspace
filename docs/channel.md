@@ -1,4 +1,6 @@
-# 双向消息通道 · v0.4.1
+# 双向消息通道 · v0.4.2
+
+[主管巡检与权限](monitor.zh-CN.md)使用独立凭据。不要将控制、设备或通用只读密钥交给主管。
 
 [English setup](connectors.md) · [中文设置指南](connectors.zh-CN.md) · [Docker 与 Render](hosting.zh-CN.md)
 
@@ -108,7 +110,7 @@ queued 表示排队，delivered 表示设备已收到，claimed 表示执行端�
 
 - Codex 的 [Stop Hook](https://learn.chatgpt.com/docs/hooks) 若带 last_assistant_message，可保存最终文本。开启原线程控制需要在**设备进程**中显式指定 `CW_CODEX_SOCKET` 为本人受控的 App Server Unix 套接字绝对路径，远端模式运行 `./cyber-sync channel --codex --with-drain`，本机模式运行 `python3 app.py --codex`。只向已加载、登记根目录与绑定匹配、最近轮次 ID 和状态一致的线程发送。查不到线程时不自动恢复。使用 [Codex App Server](https://learn.chatgpt.com/docs/app-server) 的 turn/steer 和 turn/start。后者的核对与提交分两步，不提供跨客户端的事务锁，避免两端同时续接。
 - Claude Code 只处理正常主线程 Stop 提供的 last_assistant_message。Antigravity 可接收适配器明确提供的 lastAssistantMessage。缺字段时不上报正文。两者的真实客户端收发仍需各自联调，专用控制端由宿主实现。不会读取 transcript_path。
-- 办公室的固定成员使用 `extensions.agent` 和 team 事件。旧版 `extensions.grok` 保留原有名册 ID 兼容性。远端观察、通用设备适配器、常驻角色上报是三个独立的权限边界。
+- 办公室的固定成员使用 `extensions.agent` 和 team 事件。旧接入可用通用适配器指定原有名册前缀。远端观察、通用设备适配器、常驻角色上报是三个独立的权限边界。
 
 ## 6. 验证
 

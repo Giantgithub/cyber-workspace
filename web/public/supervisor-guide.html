@@ -46,9 +46,7 @@
     </p>
     <a href="#en">English ↓</a>
     <h1>接入外部主管</h1>
-    <p>
-      这是可选接口。主管由你自己的外部程序提供，只对你主动发送的问题返回文字建议。独立使用赛博工位无需配置。
-    </p>
+    <p>主管由外部程序提供。你可以只提问，也可为指定项目另外开启巡检。主管无法代你派单或审批。</p>
     <ol>
       <li>
         在工作台服务端配置两个独立的随机令牌
@@ -69,8 +67,42 @@
       only the supervisor token. Enable individual projects in Live → Projects → Supervisor with the owner
       token. Select up to 8 updates and explicitly submit a question. Pausing cancels pending requests.
     </p>
-    <h2>消息格式 / Protocol</h2>
-    <p>使用 HTTPS 或本机回环地址。Use HTTPS or loopback. Both requests require these headers.</p>
+    <h2>托管巡检 / Project monitoring</h2>
+    <p>
+      在「设置 →
+      主管」启用项目咨询后，按需开启托管。正文权限默认关闭。将以下命令中的示例地址换成工作台地址，在常驻主机运行，按提示输入主管密钥。
+    </p>
+    <p>
+      Go to Settings → Supervisor, enable questions and then monitoring for a project. Reply access starts
+      off. Replace the example URL and run on an always-on host. Enter the supervisor key when prompted.
+    </p>
+    <pre>
+python3 -m extensions.supervisor --workspace https://workspace.example --monitor-only --interval-minutes 20</pre
+    >
+    <p>
+      内置连接器每 15–30
+      分钟检查待确认、唤醒逾期、后台作业中断、新完成结果。巡检不调用模型，不读取正文。自建主管可按下方示例接入。仅向
+      alerts 回写 scan 返回的提醒编号和可选纯文本建议。
+    </p>
+    <p>
+      The connector checks every 15–30 minutes for overdue requests, missed wake signals, interrupted jobs
+      and new results. Checks use no model or reply bodies. A custom connector can use these JSON POST
+      examples under <code>/api/cyber-workspace/channel/supervisor/</code>.
+    </p>
+    <pre>
+projects   {}
+milestones {"project_key":"demo","stream_id":"agent.dev.a","limit":10}
+scan       {}
+alerts     {"id":"…","advice":"Check the latest job status."}
+reply      {"project_key":"demo","stream_id":"agent.dev.a"}</pre
+    >
+    <p>
+      查询仅限已托管项目。读取指定进程最新最终回复还需单独授权和开启采集。 Only monitored projects are
+      visible. Use IDs returned by scan for alerts. Fetching the latest final reply for one session requires
+      separate permission and enabled capture.
+    </p>
+    <h2>咨询协议 / Consultation protocol</h2>
+    <p>使用 HTTPS 或本机回环地址。Use HTTPS or loopback. All connector requests require these headers.</p>
     <pre>
 Authorization: Bearer &lt;CW_SUPERVISOR_TOKEN&gt;
 Content-Type: application/json</pre

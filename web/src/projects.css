@@ -688,7 +688,7 @@
   .pv-tools .cw-language select {
     padding: 0 6px;
     font-size: 12px;
-    width: 63px;
+    width: 74px;
   }
   .pv-nav {
     justify-self: stretch;
@@ -808,7 +808,7 @@
     gap: 4px;
   }
   .pv-tools .cw-language select {
-    width: 58px;
+    width: 67px; padding: 0 2px;
   }
 }
 
@@ -875,7 +875,7 @@
 }
 @media(max-width:370px) {
  .cw-header-title h2{font-size:20px}
- .pv-tools .cw-language select{width:52px}
+ .pv-tools .cw-language select{width:64px;padding:0 1px;font-size:11px}
 }
 
 /* 0.4.1 – task evidence does not replace the project's uniform colour. */
@@ -905,3 +905,16 @@
 .pv-background{color:#117369;font-size:12px}
 .cw-job-live{display:flex;align-items:center;gap:6px;font-size:13px;color:#117369;margin-top:9px}
 @media(max-width:710px){.pv-line:has(.pv-background) .pv-copy{white-space:normal}.pv-background,.pv-wake{display:block}}
+.cw-monitor {margin:0 0 20px;padding:12px 18px;border-radius:18px;border:1px solid #17171b14;background:linear-gradient(112deg,#fafafa,#fff);box-shadow:0 3px 16px #13141606}
+.monitor-head,.monitor-ops,.monitor-item,.cw-monitor button {display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.cw-monitor strong,.monitor-item b{font-size:14px;font-weight:600}
+.cw-monitor span,.cw-monitor a,.cw-monitor button{font-size:12px;color:var(--muted)}
+.cw-monitor button,.cw-monitor a {padding:7px 10px;border-radius:20px;background:#f1f1f3;color:var(--ink);text-decoration:none;gap:4px}
+.monitor-head a,.monitor-head button{margin-left:auto}
+.monitor-item {border-top:1px solid #0001;margin-top:11px;padding:13px 0 3px;justify-content:space-between;gap:12px}
+.monitor-item>div:first-child{flex:1 1 380px;overflow-wrap:anywhere}
+.monitor-item b {font-weight:620;color:#8c4c0c;margin-right:6px}
+.monitor-item p{font-size:14px;line-height:1.5;margin:5px 0 0;white-space:pre-wrap}
+.monitor-item .monitor-note{font-size:13px;color:#606065}
+.monitor-ops button:first-child{background:#1e1e20;color:white}
+@media(max-width:600px){.monitor-head span{flex-basis:100%;order:3}.cw-monitor{padding:12px 14px}.monitor-ops button{min-height:38px}}

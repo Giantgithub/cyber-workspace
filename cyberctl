@@ -61,7 +61,7 @@ HOOKS = dict(
     antigravity="SessionStart PreInvocation PostToolUse Stop".split(),
 )
 SELECTS = dict(
-    source="codex antigravity claude agent team dot work runner".split(),
+    source="codex antigravity claude agent team work runner".split(),
     event=list(STATUS),
     status=["working", "standby", "offline"],
     result=["completed", "failed", "cancelled"],

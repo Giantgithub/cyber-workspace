@@ -3,13 +3,17 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: cyber-workspace:0.4.1
+    image: cyber-workspace:0.4.2
     restart: unless-stopped
     ports:
       - "127.0.0.1:8765:8765"
     environment:
       CW_ADMIN_TOKEN: "${CW_ADMIN_TOKEN:?Set CW_ADMIN_TOKEN to a random key with at least 32 characters}"
       CW_TIMEZONE: "${CW_TIMEZONE:-UTC}"
+      CW_SUPERVISOR_PROJECTS: "${CW_SUPERVISOR_PROJECTS:-}"
+      CW_SUPERVISOR_WAIT_MINUTES: "${CW_SUPERVISOR_WAIT_MINUTES:-30}"
+      CW_WAKE_GRACE_SECONDS: "${CW_WAKE_GRACE_SECONDS:-300}"
+      CW_AGENT_ALIASES: "${CW_AGENT_ALIASES:-}"
     volumes:
       - workspace_data:/data
     read_only: true

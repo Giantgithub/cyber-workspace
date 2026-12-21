@@ -53,6 +53,7 @@ def main(*, prefix="team"):
 
     cli = runpy.run_path(str(ROOT / "cyberctl"))
     role = os.environ["CW_BOT_ROLE"]
+    prefix = os.environ.get("CW_TEAM_PREFIX", prefix)
     e = convert(json.load(sys.stdin), role, prefix=prefix)
     sink = cli["destination"]()
     targets = ("state",) if e["event"] == "pulse" else ("history", "state")

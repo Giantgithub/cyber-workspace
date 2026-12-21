@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import threading
@@ -46,7 +47,7 @@ DATA_DELAY_SECONDS = 90
 SINGLE_SIDE_GAP_SECONDS = 5 * 60
 PROJECT_DICT_VERSION = "1"
 
-VALID_SOURCES = ("codex", "antigravity", "claude", "agent", "team", "dot", "work", "runner")
+VALID_SOURCES = ("codex", "antigravity", "claude", "agent", "team", "work", "runner")
 VALID_EVENTS = (
     "start",
     "activity",
@@ -233,7 +234,11 @@ def validate_cw_record(
 
     source = (_normalize_optional_text(raw.get("source"), 32) or "").lower()
     if source not in VALID_SOURCES:
-        return None, "invalid_source", False
+        # Opt-in migration of custom CW/1 sources. Never map an empty or built-in type.
+        aliases = {x.strip().lower() for x in os.getenv("CW_AGENT_ALIASES", "").split(",")}
+        if not source or source not in aliases or not ID_PATTERN.fullmatch(source):
+            return None, "invalid_source", False
+        source = "agent"
 
     actor_raw = raw.get("actor")
     actor = re.sub(r"[\r\n\t]+", " ", str(actor_raw or "")).strip()
@@ -492,12 +497,9 @@ def _match_team_seat_from_roster(
 def match_independent_seat(source: str, stream_id: str, actor: str) -> tuple[str | None, bool]:
     sid_low = stream_id.lower()
     actor_low = actor.strip().lower()
-    if source == "dot" or sid_low.startswith("dot.") or actor_low == "dot":
-        return "dot", True
     if (
         source == "work"
         or sid_low.startswith("work.")
-        or "night" in actor_low
         or actor_low == "work"
     ):
         return "work", True
@@ -2916,7 +2918,7 @@ class CyberWorkspaceStore:
                     ensure_project_stat(res_item["spotlight_project_key"])["standby"] += 1
             # Idle / unconnected / progress_unverified residents do NOT inflate working/project active stats!
 
-        # 2. Project dynamic Codex, Antigravity, Independent (Dot/Work), and unregistered bots
+        # 2. Project dynamic Codex, Antigravity, independent extensions, and unregistered bots
         for row, snap in primary_rows:
             source = snap["source"]
             # Skip any stream belonging to a registered fixed Team resident (already projected via left-join!)
@@ -2940,7 +2942,7 @@ class CyberWorkspaceStore:
                     None,
                     False,
                 )  # Unregistered Team bot -> grey placeholder in queues.agent
-            elif source in {"dot", "work"}:
+            elif source == "work":
                 seat_id, registered = match_independent_seat(
                     source, snap["stream_id"], snap["actor"]
                 )

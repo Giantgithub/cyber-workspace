@@ -76,6 +76,9 @@ def change(hub, operation, doc):
         if operation == "revoke":
             db.execute("DELETE FROM connector_keys WHERE kind=? AND subject=?", (kind, subject))
             if kind == "supervisor":
+                from cw import monitor
+
+                monitor.stop(db)
                 db.execute("UPDATE supervisor_projects SET enabled=0")
                 db.execute("DELETE FROM supervisor_presence")
                 db.execute("""UPDATE consultations SET state='cancelled',claim=NULL

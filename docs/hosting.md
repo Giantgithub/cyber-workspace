@@ -6,10 +6,10 @@ The dashboard ships with a built frontend. One server stores the office, project
 
 ## Docker Compose
 
-Use a current Docker installation with Compose v2 supporting `--wait`. On a new macOS or Linux checkout, the helper also needs OpenSSL. [Download the release archive](https://github.com/Giantgithub/cyber-workspace/archive/refs/tags/v0.4.1.zip) or use Git.
+Use a current Docker installation with Compose v2 supporting `--wait`. On a new macOS or Linux checkout, the helper also needs OpenSSL. [Download the release archive](https://github.com/Giantgithub/cyber-workspace/archive/refs/tags/v0.4.2.zip) or use Git.
 
 ```sh
-git clone --branch v0.4.1 --depth 1 https://github.com/Giantgithub/cyber-workspace.git
+git clone --branch v0.4.2 --depth 1 https://github.com/Giantgithub/cyber-workspace.git
 cd cyber-workspace
 sh start-docker.sh
 ```
@@ -51,6 +51,11 @@ Run `python3 app.py` for a local-only preview with no login. For owner controls 
 | PORT | HTTP port, 8765 by default. The host platform can set it. |
 | CW_NOTION_TOKEN | Optional server secret if the read-only mirror should resume after restarts. Pass it explicitly to the container if used. |
 | CW_SUPERVISOR_PROJECTS | Optional comma-separated server allowlist of project keys. Project-level activation is still required. |
+| CW_SUPERVISOR_WAIT_MINUTES | Overdue input threshold, default 30 minutes. |
+| CW_WAKE_GRACE_SECONDS | Grace period after a planned wake, default 300 seconds. |
+| CW_AGENT_ALIASES | Optional comma-separated legacy custom CW/1 source names to accept as agent. Off by default. |
+
+When upgrading to v0.4.2, update the [external connector](monitor.md). Existing question permissions do not expand on upgrade. Migrate any provider-specific team wrapper to `python3 -m extensions.agent`. Set `CW_TEAM_PREFIX` on the sender to preserve the existing stream prefix if needed. It defaults to team.
 
 For optional environment settings in Compose, add only those names to the service's environment section or a private Compose override. Do not mount a credential directory or forward the entire host environment.
 

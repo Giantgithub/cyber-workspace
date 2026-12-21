@@ -7,7 +7,7 @@ Sign in to the owner console. **Settings** is the place to issue credentials. Ea
 | Settings tab | Access granted |
 |---|---|
 | Devices | One computer's status events, final replies, command delivery and receipts. Keys are bound to the device ID. |
-| Supervisor | Pick up explicitly submitted questions and return plain text. Project access starts off. |
+| Supervisor | Answer submitted questions. Optional project monitoring and separate final reply access. No instructions or approvals. |
 | Other systems → Read | Status and final replies for the specified project keys only. |
 | Other systems → Post events | A trusted writer may post CW/1 events across projects. No reply reads or command access. |
 | Replies | Turn off a project's final replies and clear stored bodies after confirmation. |
@@ -57,6 +57,8 @@ Only a matching registered, loaded native thread can receive input. The adapter 
 
 ## External supervisor
 
+For checks without a model, follow the [project monitoring guide](monitor.md). It covers `projects`, `milestones`, `reply`, `scan` and `alerts`. The question connector below can also check monitored projects every 20 minutes.
+
 Issue the supervisor key in **Settings → Supervisor**. Enable only the projects you need. The dashboard does not run an internal model. The bundled connector runs on a computer you trust and forwards only questions submitted by an owner to a Chat Completions-compatible service.
 
 ```sh
@@ -70,7 +72,7 @@ If you already have an assistant, skip the bundled connector. Use JSON POST unde
 
 - POST `take` with `{}` every 10–30 seconds. A null request means idle. Otherwise retain id and claim locally and pass only project_key, question and summaries to your assistant.
 - POST `answer` with `{"id":"…","claim":"…","text":"…"}`. Claims are single use. Never forward the claim or workspace credentials to a model. Each project allows one open request. It expires after 15 minutes. Consultations are retained for 24 hours.
-- The supervisor receives at most eight selected summaries, no full replies or history. It cannot call send, change settings or approve actions. Pausing cancels outstanding requests.
+- A question includes up to eight selected summaries. Monitoring and reply access require additional permissions. It cannot call send, change settings or approve actions. Pausing cancels outstanding requests.
 
 ## HTTP API
 
