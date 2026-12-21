@@ -1,8 +1,8 @@
 # Cyber Workspace
 
-**English** · [简体中文](README.zh-CN.md) · [Deployment guide](docs/hosting.md) · [Connectors](docs/connectors.md) · [Download v0.4.0](https://github.com/Giantgithub/cyber-workspace/archive/refs/tags/v0.4.0.zip)
+**English** · [简体中文](README.zh-CN.md) · [Deployment guide](docs/hosting.md) · [Connectors](docs/connectors.md) · [Download v0.4.1](https://github.com/Giantgithub/cyber-workspace/archive/refs/tags/v0.4.1.zip)
 
-> **v0.4.1 preview** · [Long-running jobs and scheduled rest](docs/presence.md). In Demo choose **Long task demo** to try the new states without a model. Use the server and collector from the same preview. The links to the previous release and the public deployment button below still point to the published version.
+> **New in v0.4.1** · [Long-running work and scheduled rest](docs/presence.md). Track the last progress update, execution checks and planned wake time separately. A quiet session stays visible while its status is unverified. Upgrade the server and collector together. Try **Demo → Long task demo** without a model.
 
 A self-hosted workspace for AI sessions that started in different tools, projects and weeks. Keep working in your usual client. Open the office to see who needs your attention, or return to a project to find the thread that produced a result.
 
@@ -56,7 +56,7 @@ The hosted dashboard cannot see your computer by itself. Install the collector o
    These commands print JSON. Review and merge only the relevant configuration in your client. Do not overwrite existing hooks or install the same hook twice. See [client setup](docs/connectors.md#client-hooks).
 4. Start a task in that project. Choose **Live**. Confirm the right project and device appear, then check a completed turn in **Messages**. For a single-machine Python setup, the local server already consumes its own queue. Skip remote pairing when the collector and server share a local data directory.
 
-## What works in v0.4.0
+## What works in v0.4.1
 
 | Client | Status and projects | Replies and control |
 |---|---|---|

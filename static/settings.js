@@ -264,8 +264,8 @@ function devices() {
       'python3 cyberctl register "/absolute/path/to/project" example "Example"\npython3 cyberctl hooks codex\npython3 cyberctl hooks antigravity\npython3 cyberctl hooks claude',
     ),
   );
-  const b = el("a", t("Find the matching collector version", "查看采集器版本"));
-  b.href = "https://github.com/Giantgithub/cyber-workspace/tags";
+  const b = el("a", t("Download the v0.4.1 collector and dashboard", "下载 v0.4.1 采集器和工作台"));
+  b.href = "https://github.com/Giantgithub/cyber-workspace/archive/refs/tags/v0.4.1.zip";
   b.rel = "noreferrer";
   q.append(b);
   const runtime = panel(

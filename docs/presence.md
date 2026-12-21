@@ -1,4 +1,4 @@
-# Long-running work and scheduled rest · v0.4.1 preview
+# Long-running work and scheduled rest · v0.4.1
 
 [简体中文](presence.zh-CN.md) · [Home](../README.md)
 
@@ -6,7 +6,7 @@ A session may stop producing visible output while a job is still running. The of
 
 ## Try it locally
 
-Use this preview's extracted folder and run `python3 app.py`. Open the local office, choose **Demo → Long task demo**, and try running for an hour, resting, an overdue wake and confirmed recovery. The sample session with a background job keeps the job active while the worker rests. Click its name for the timestamps. The controls affect sample data only.
+In the extracted release folder, run `python3 app.py`. Open the local office, choose **Demo → Long task demo**, and try running for an hour, resting, an overdue wake and confirmed recovery. The sample session with a background job keeps the job active while the worker rests. Click its name for the timestamps. The controls affect sample data only.
 
 | Evidence for a dynamic session | Display |
 |---|---|

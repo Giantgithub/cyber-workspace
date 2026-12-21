@@ -1,4 +1,4 @@
-# 双向消息通道 · v0.4.0
+# 双向消息通道 · v0.4.1
 
 [English setup](connectors.md) · [中文设置指南](connectors.zh-CN.md) · [Docker 与 Render](hosting.zh-CN.md)
 

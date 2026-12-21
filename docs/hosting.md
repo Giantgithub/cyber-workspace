@@ -6,10 +6,10 @@ The dashboard ships with a built frontend. One server stores the office, project
 
 ## Docker Compose
 
-Use a current Docker installation with Compose v2 supporting `--wait`. On a new macOS or Linux checkout, the helper also needs OpenSSL. [Download the release archive](https://github.com/Giantgithub/cyber-workspace/archive/refs/tags/v0.4.0.zip) or use Git.
+Use a current Docker installation with Compose v2 supporting `--wait`. On a new macOS or Linux checkout, the helper also needs OpenSSL. [Download the release archive](https://github.com/Giantgithub/cyber-workspace/archive/refs/tags/v0.4.1.zip) or use Git.
 
 ```sh
-git clone --branch v0.4.0 --depth 1 https://github.com/Giantgithub/cyber-workspace.git
+git clone --branch v0.4.1 --depth 1 https://github.com/Giantgithub/cyber-workspace.git
 cd cyber-workspace
 sh start-docker.sh
 ```

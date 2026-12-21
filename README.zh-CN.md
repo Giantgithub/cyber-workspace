@@ -1,8 +1,8 @@
 # 赛博工位
 
-[English](README.md) · **简体中文** · [部署指南](docs/hosting.zh-CN.md) · [连接器与接口](docs/connectors.zh-CN.md) · [下载 v0.4.0](https://github.com/Giantgithub/cyber-workspace/archive/refs/tags/v0.4.0.zip)
+[English](README.md) · **简体中文** · [部署指南](docs/hosting.zh-CN.md) · [连接器与接口](docs/connectors.zh-CN.md) · [下载 v0.4.1](https://github.com/Giantgithub/cyber-workspace/archive/refs/tags/v0.4.1.zip)
 
-> **v0.4.1 预览** · [长任务、计划休眠与唤醒](docs/presence.zh-CN.md)。进入「沙盒演练 → 长任务演练」可在不调用模型的情况下试用。请使用同一预览包内的服务端和采集器。下方云部署按钮及原有发布链接仍指向已发布版本。
+> **v0.4.1 更新** · [长任务与计划休眠](docs/presence.zh-CN.md)。最近进展、运行确认和计划唤醒时间分开显示，长时间没有新消息的线程会标记为待核实。请配套升级服务端和采集器。打开「沙盒演练 → 长任务演练」即可体验，无需调用模型。
 
 不同软件里的 AI 线程，有些刚开始工作，有些上个月就已经交付。赛博工位让你继续在原客户端工作，回来时一眼看到谁在等你，也能按项目找回之前的成果和对应线程。
 
@@ -56,7 +56,7 @@
    命令只打印配置。请在原客户端按需合并并审阅，保留已有钩子，避免重复安装。[客户端接入步骤](docs/connectors.zh-CN.md)
 4. 在这个项目里开始一轮任务，切换到「实时数据」，确认项目和设备，再到「工位消息」检查最终回复。若只在本机使用 Python 启动的服务且与采集器共用数据目录，本机服务会自动消费队列，可跳过远程配对。
 
-## v0.4.0 支持情况
+## v0.4.1 支持情况
 
 | 客户端 | 状态和项目识别 | 回复和控制 |
 |---|---|---|

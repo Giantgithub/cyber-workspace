@@ -6,10 +6,10 @@
 
 ## Docker Compose
 
-使用支持 `--wait` 的 Docker Compose v2。首次启动脚本还需要 OpenSSL。可以[下载压缩包](https://github.com/Giantgithub/cyber-workspace/archive/refs/tags/v0.4.0.zip)进入解压目录，或者用以下命令获取指定版本。
+使用支持 `--wait` 的 Docker Compose v2。首次启动脚本还需要 OpenSSL。可以[下载压缩包](https://github.com/Giantgithub/cyber-workspace/archive/refs/tags/v0.4.1.zip)进入解压目录，或者用以下命令获取指定版本。
 
 ```sh
-git clone --branch v0.4.0 --depth 1 https://github.com/Giantgithub/cyber-workspace.git
+git clone --branch v0.4.1 --depth 1 https://github.com/Giantgithub/cyber-workspace.git
 cd cyber-workspace
 sh start-docker.sh
 ```
