@@ -68,7 +68,7 @@ def rpc(*, control=True):
         send(
             "initialize",
             {
-                "clientInfo": {"name": "cw_channel", "version": "0.4.2"},
+                "clientInfo": {"name": "cw_channel", "version": "0.4.3"},
                 "capabilities": {"experimentalApi": True},
             },
             1,

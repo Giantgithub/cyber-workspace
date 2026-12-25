@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from cw import presence
+from cw import journal, presence
 from cw.channel import check, clean, key
 from cw.store import parse_iso_datetime
 
@@ -120,7 +120,7 @@ def summary(row):
     )
 
 
-def current(db, archive, project, now):
+def current(db, archive, project, now, *, with_progress=False):
     # Filter in SQL before loading event metadata. Use the same time projection as Office.
     signals = {
         r["stream"]: dict(r)
@@ -136,7 +136,7 @@ def current(db, archive, project, now):
     records = []
     for row in archive.execute(
         """
-      SELECT e.stream_id,e.event_id,e.actor,e.project_key,e.source,e.status,e.event,e.at,
+      SELECT e.seq,e.stream_id,e.event_id,e.actor,e.project_key,e.source,e.status,e.event,e.at,
              e.turn_id,e.task_id,e.summary,e.summary_kind,e.result,e.parent_stream,
              CASE WHEN e.event IN ('pulse','wait') THEN
              (SELECT p.at FROM cw_events p WHERE p.stream_id=e.stream_id AND p.project_key=e.project_key
@@ -155,6 +155,10 @@ def current(db, archive, project, now):
             explicit_wait=eff["explicit_wait"],
             **presence.public(eff),
         )
+        if with_progress:
+            item["progress"] = journal.recent(
+                archive, project, row["stream_id"], row["turn_id"], row["seq"]
+            )
         records.append(item)
     return records
 
@@ -207,7 +211,7 @@ def latest_reply(db, archive, project, data, hub):
         (worker["device"], stream, project, head["event_id"]),
     ).fetchone()
     check(row, "reply_unavailable", 404)
-    return {"item": dict(row)}
+    return {"item": dict(row), "digest": journal.reply_digest(row["text"])}
 
 
 def wait_seconds():
@@ -373,7 +377,11 @@ def api(db, store, hub, op, data, now):
                 grants = {name: grants[name]}
             return {
                 "enabled_projects": list(grants),
-                "items": [item for p in grants for item in current(db, archive, p, now)],
+                "items": [
+                    item
+                    for p in grants
+                    for item in current(db, archive, p, now, with_progress=True)
+                ],
             }
         project = key(data["project_key"])
         check(project in grants, "project_disabled", 403)

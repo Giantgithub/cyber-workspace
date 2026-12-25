@@ -12,6 +12,8 @@ Cyber Workspace is a single-owner dashboard. Use one isolated installation per t
 - Give the [external supervisor](docs/monitor.md) only its own key. Questions share selected summaries. Optional monitoring adds scoped state, milestone history and advisory alerts. Enabling reply access allows this connector to request the latest final reply for each session in that project. Keep it off unless needed. The role cannot send instructions or approve actions. Treat advice as untrusted text. External model providers may retain or bill submitted questions.
 - The Notion token entered in Settings is retained in process memory only. Optional environment-supplied secrets are the deployer's responsibility. Do not log request bodies, headers, credentials or raw hook payloads.
 
+The [timeline](docs/progress.md) and its exports contain project and stream identifiers, activity labels and shared summaries. Filenames in those summaries are opt-in. Reply capture and its permission checks remain separate. Review exports before sharing.
+
 ## Data on disk
 
 Use a private CW_HOME, private backups and a trusted installation directory. SQLite data is not end-to-end encrypted. The server administrator can access stored content. Keep test and production directories separate.
@@ -29,3 +31,5 @@ Review published names, project aliases, summaries, screenshots and selected hoo
 - 网页输入的 Notion 密钥只在服务端内存保留。服务器的环境变量、数据目录与备份均需限制访问。不要记录请求正文或认证头。数据库没有端到端加密，服务器管理员可以接触内容。
 - 具体项目默认保存客户端提供的最终可见回复，设置远端后先上传再按需查看。服务端正文和指令记录保留 7 天，咨询保留 24 小时，原状态历史和短摘要独立留存。敏感识别可能漏检。私密项目应在首次采集前于设备侧关闭。已交给外部程序或进入备份的数据无法通过工作台直接撤回。
 - 仅在受信任的路径安装钩子，检查授权范围、项目别名、摘要和截图。不要提交真实配置、密钥、队列或日志。发现问题时通过私有安全报告渠道提供脱敏的复现步骤与版本。
+
+[时间轴](docs/progress.zh-CN.md)和导出文件包含项目和进程标识、动作标签及共享摘要。文件名默认关闭。正文采集和读取单独授权，对外分享前请检查导出内容。

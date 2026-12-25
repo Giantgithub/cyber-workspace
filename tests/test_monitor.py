@@ -159,6 +159,29 @@ class MonitorTests(unittest.TestCase):
         with self.hub.tx() as db:
             self.assertEqual(db.execute("SELECT count(*) FROM replies").fetchone()[0], 0)
 
+    def test_excerpts_are_only_built_on_demand_and_purge_with_reply(self):
+        self.event(event="activity", summary="Preparing tests")
+        last = self.event(seq=2, event="turn_end", summary="Stopped", summary_kind="rule")
+        self.sync(last, "Completed 27 tests.\nNext steps: ask for review.")
+        self.grant()
+        target = dict(self.target, event_id=last["event_id"])
+        view = self.ext("projects")
+        self.assertNotIn("27 tests", str(view))
+        self.assertEqual(view["items"][0]["progress"]["current_action"], "Preparing tests")
+        for role in ("read", "supervisor", "device"):
+            with self.assertRaises(channel.Fault):
+                self.hub.api((role, ""), "digest", target)
+        digest = self.hub.api(("control", ""), "digest", target)["digest"]
+        self.assertIn("27 tests", digest["outcome_summary"])
+        self.assertFalse(
+            self.hub.api(("control", ""), "digest", dict(target, project_key="beta"))["digest"]
+        )
+        self.grant(read_replies=True)
+        self.assertEqual(self.ext("reply", **self.target)["digest"], digest)
+        self.assertNotIn("27 tests", str(self.ext("projects")))
+        self.hub.api(("control", ""), "policy", dict(project_key="alpha", enabled=False))
+        self.assertIsNone(self.hub.api(("control", ""), "digest", target)["digest"])
+
     def test_local_privacy_and_project_mismatch(self):
         e = self.event(event="turn_end")
         self.grant(read_replies=True)

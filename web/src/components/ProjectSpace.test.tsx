@@ -142,3 +142,53 @@ test("silence, approval, sleep and completed turns cannot be mistaken for each o
   });
   expect(phase({ ...base, event: "turn_end" })).toBe("ended");
 });
+
+test("timeline preview stays in demo and opens a project", async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal("fetch", fetcher);
+  const choose = vi.fn();
+  render(<ProjectSpace {...props} onSelect={choose} />);
+  fireEvent.click(screen.getByRole("button", { name: "今日时间轴" }));
+  const panel = within(screen.getByRole("region", { name: "工作时间轴" }));
+  expect(panel.getByText("计算中", { selector: "p" })).toBeVisible();
+  fireEvent.click(panel.getAllByRole("button", { name: "实验项目" })[0]);
+  expect(choose).toHaveBeenCalledWith("lab");
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+test("live timeline loads progress separately from a requested reply excerpt", async () => {
+  const entry = {
+    ...base,
+    updated_at: base.at,
+    current_action: "Run test suite",
+    methods: ["Check diff", "Run test suite"],
+    reply_event_id: "c1:1",
+    event: "turn_end",
+  };
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => ({
+    ok: true,
+    json: async () =>
+      url.includes("/journal?")
+        ? { entries: [entry], date: "2026-01-01", timezone: "UTC", owner: true }
+        : { digest: { outcome_summary: "27 tests passed", next_blocker: "Review layout" } },
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  render(<ProjectSpace {...props} demo={false} />);
+  fireEvent.click(screen.getByRole("button", { name: "今日时间轴" }));
+  await screen.findByText("Run test suite", { selector: "p" });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("link", { name: "MD" })).toHaveAttribute(
+    "href",
+    expect.stringContaining("format=md"),
+  );
+  fireEvent.click(screen.getByText("进程详情"));
+  fireEvent.click(screen.getByText("查看回复摘录"));
+  expect(await screen.findByText("27 tests passed")).toBeVisible();
+  expect(screen.getByText("Review layout")).toBeVisible();
+  expect(fetcher.mock.calls[1][0]).toMatch(/channel\/digest$/);
+  expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body))).toEqual({
+    stream_id: "c1",
+    project_key: "lab",
+    event_id: "c1:1",
+  });
+});

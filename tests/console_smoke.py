@@ -104,7 +104,21 @@ def run():
             assert any(p["project_key"] == "demo" for p in office["projects"])
             w = b.call(BASE + "/channel/workers", {})["items"][0]
             assert w["device"] == device
+            timeline = b.call(BASE + "/journal?project_key=demo")
+            assert timeline["owner"] and len(timeline["entries"]) == 1
+            assert "Synthetic reply" not in str(timeline)
+            assert b.call(BASE + "/journal?format=md").startswith(b"# ")
+            assert json.loads(b.call(BASE + "/journal?format=jsonl"))["event"] == "turn_end"
+            b.call(BASE + "/journal?date=invalid", expected=400)
+            Browser(hub.server_port).call(BASE + "/journal", expected=401)
+            digest = dict(project_key="demo", stream_id=w["stream_id"], event_id=w["event_id"])
+            assert (
+                b.call(BASE + "/channel/digest", digest)["digest"]["outcome_summary"]
+                == "Synthetic reply"
+            )
             viewer = issue("read", projects="demo")
+            b.call(BASE + "/channel/digest", digest, 403, token=viewer)
+            b.call(BASE + "/journal", expected=403, token=viewer)
             assert b.call(BASE + "/channel/workers", {}, token=viewer)["items"]
             b.call(BASE + "/channel/send", {}, 403, token=viewer)
             b.call(BASE + "/settings/revoke", {"kind": "read"})

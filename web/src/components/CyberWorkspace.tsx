@@ -1,3 +1,4 @@
+import {TurnProgress,ParkSeat} from "./TurnProgress";
 import {EvidenceFacts} from "./EvidenceFacts";
 import {runtimeLabel} from "../presence";
 import { ProjectSpace } from "./ProjectSpace";
@@ -320,6 +321,8 @@ function QueueLane({
 }
 
 function DeskDetailDrawer({
+  demo,
+  refresh,
   desk,
   clientNowMs,
   spotlightProject,
@@ -331,6 +334,8 @@ function DeskDetailDrawer({
   spotlightProject: string | null;
   onToggleSpotlight: (projectKey: string) => void;
   onClose: () => void;
+  demo: boolean;
+  refresh: () => void;
 }) {
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -421,11 +426,13 @@ function DeskDetailDrawer({
           {desk.has_active_job && <p className="cw-job-live"><Cpu size={14}/>{tr("后台作业运行中","Background job running")}</p>}
           <EvidenceFacts data={desk} now={clientNowMs}/>
           {!desk.wake_at && <p className="cw-drawer-subline" title={cardLines.timeTooltip}>{cardLines.secondary}</p>}
-          {desk.task_summary && desk.task_summary !== cardLines.primary && (
+          {!desk.progress && desk.task_summary && desk.task_summary !== cardLines.primary && (
             <p className="cw-drawer-raw-summary">{desk.task_summary}</p>
           )}
         </section>
 
+        {!demo && <TurnProgress data={desk.progress} project={desk.project_key} stream={desk.thread_id}/>}
+        {!demo && desk.can_park && <ParkSeat key={desk.event_id} stream={desk.thread_id} eid={desk.event_id} refresh={refresh}/>}
         {activeTasks.length > 0 && (
           <section className="cw-drawer-block">
             <div className="cw-drawer-block-head">
@@ -586,6 +593,7 @@ export function CyberWorkspace({ active, onLanguage }: { active: boolean; onLang
   const [projectError,setProjectError]=useState(false);
   const [boardLoaded,setBoardLoaded]=useState(false);
   const [fetchBoard,setFetchBoard]=useState(0);
+  const [projectReset,resetProjects]=useState(0);
   const [supervisor,setSupervisor]=useState<{project?:Project;threads:Process[]}>();
   const [lighting, setLighting] = useState<OfficeStudioLighting>(initialLighting);
   const [cameraView, setCameraView] = useState<OfficeCameraView>(initialCameraView);
@@ -931,10 +939,10 @@ export function CyberWorkspace({ active, onLanguage }: { active: boolean; onLang
           </button>
         </div>
       </div>
-      {mode==="live" && active && <SupervisorAlerts openProject={key=>{ setProjectKey(key); setView("projects"); setFetchBoard(n=>n+1); }} />}
+      {mode==="live" && active && <SupervisorAlerts openProject={key=>{ resetProjects(n=>n+1); setProjectKey(key); setView("projects"); setFetchBoard(n=>n+1); }} />}
       {supervisor&&<Supervisor context={supervisor} demo={mode==="demo"} projects={projectList} close={()=>setSupervisor(undefined)}
         openProjects={()=>{setSupervisor(undefined);switchMode("live");setView("projects")}}/>}
-      {projectView ? <ProjectSpace key={mode} projects={projectList} selected={selectedProject}
+      {projectView ? <ProjectSpace key={mode+projectReset} projects={projectList} selected={selectedProject}
         onSelect={setProjectKey} demo={mode==="demo"} error={projectError||!!error} loading={mode==="demo"?loading:!boardLoaded}
         onAsk={(project,threads)=>setSupervisor({project,threads})}/> : <>
 
@@ -1331,6 +1339,8 @@ export function CyberWorkspace({ active, onLanguage }: { active: boolean; onLang
       {/* Detail Inspector Drawer */}
       {selectedDesk && (
         <DeskDetailDrawer
+          demo={mode==="demo"}
+          refresh={()=>{setSelectedKey(null);void fetchSnapshot("live",true)}}
           desk={selectedDesk}
           clientNowMs={clientNowMs}
           spotlightProject={spotlightProject}

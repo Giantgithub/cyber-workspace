@@ -6,7 +6,7 @@ import json
 
 from cw.channel import check, key
 from cw.store import utc_now
-from cw import presence
+from cw import journal, presence
 
 
 def project_board(store, *, evidence=None, now=None):
@@ -53,6 +53,9 @@ def project_board(store, *, evidence=None, now=None):
         for row in rows:
             item = dict(row)
             project = item["project_key"]
+            item["progress"] = journal.recent(
+                db, project, item["stream_id"], item["turn_id"], item["seq"]
+            )
             role = roles.get(item["stream_id"])
             item["role_id"], item["role_name"] = role or (None, None)
             item["verified"] = item.pop("verified_id") == item["event_id"]

@@ -5,6 +5,7 @@ import "./shell.css";
 import "./cyber-workspace.css";
 import "./glass.css";
 import "./projects.css";
+import "./timeline.css";
 
 const root = createRoot(document.getElementById("root")!);
 function render(language: string) {

@@ -30,7 +30,7 @@ from uuid import UUID
 HERE = Path(__file__).resolve().parent
 # A fresh installation never reads the service data or credentials of another copy.
 sys.path.insert(0, str(HERE))
-from cw import bridge, channel, claude, control, presence, routing  # noqa: E402
+from cw import bridge, channel, claude, control, presence, progress, routing  # noqa: E402
 from cw.settings import DATA as HOME  # noqa: E402
 
 DATA = HOME / "client"
@@ -614,6 +614,12 @@ def map_hook(db, src, p, now, extra=None):
         call_id=p.get("tool_use_id") if cx else native,
     )
     project_changed = prev.get("project_key") != proj["pkey"]
+    # Explicit adapter metadata is distinct from the user's prompt or the reply.
+    scoped = proj["pkey"].lower() not in channel.UNSCOPED
+    note = describe_safe(p.get("cw_progress")) if scoped else None
+    detail = ""
+    if ev == "PostToolUse" and scoped:
+        detail = note or describe_safe(progress.action(p, allow_files=True)) or ""
     kind = "rule"
     event, summary = None, None
     if newturn:
@@ -633,6 +639,10 @@ def map_hook(db, src, p, now, extra=None):
                         extra.append(closed)
             put(db, skey, bind)
         event, summary, kind = "start", "正在处理" + proj["caption"] + "的工作请求。", "fallback"
+        if note:
+            summary, kind = note, "explicit"
+        elif detail:
+            summary, kind = detail, "rule"
         if cc and ev == "PermissionRequest":
             event, summary, kind = "wait", "等待用户确认。", "rule"
         elif cc and ev == "Interrupt":
@@ -670,10 +680,15 @@ def map_hook(db, src, p, now, extra=None):
             event, summary = "activity", "后台步骤仍在运行。"
         else:
             event, summary = "turn_end", "本轮已停止，等待下一步。"
-            if prev.get("summary_kind") == "explicit":
+            if not project_changed and prev.get("summary_kind") == "explicit":
                 summary, kind = prev["summary"], "explicit"
+        if note and event == "turn_end":
+            summary, kind = note, "explicit"
         if prev.get("event") == event and prev["summary"] == summary:
             return
+    elif detail and (project_changed or prev.get("summary") != detail or d["phase"] == "standby"):
+        # Keep distinct steps. Repeats below are only liveness evidence.
+        event, summary, kind = "activity", detail, "explicit" if note else "rule"
     else:
         action = {
             "apply_patch": "修改项目文件",
@@ -728,13 +743,17 @@ def map_hook(db, src, p, now, extra=None):
             event, summary, kind = "pulse", prev["summary"], prev["summary_kind"]
         else:
             event, summary = "activity", "已恢复执行项目任务。"
-    task = prev.get("task_id") if not newturn else None
+    if note and event in ("wait", "interrupt"):
+        summary, kind = note, "explicit"
+    task = prev.get("task_id") if not newturn and not project_changed else None
     final = None
     if event == "turn_end" and ev == "Stop":
         field = {"agent": "final_text", "antigravity": "lastAssistantMessage"}.get(
             src, "last_assistant_message"
         )
         final = p.get(field)
+        if src == "antigravity" and not final:
+            final = p.get("last_assistant_message")
     return store_event(
         db, d, proj, event, summary, kind, now, task=task, native=native, final=final
     )

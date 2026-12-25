@@ -2307,6 +2307,16 @@ class CyberWorkspaceStore:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def park_seat(self, stream, event_id):
+        # A visual choice for this event only. A racing new event must remain visible.
+        with self.connect() as conn:
+            changed = conn.execute(
+                """INSERT OR REPLACE INTO cw_parked(stream_id,event_id)
+                SELECT stream_id,event_id FROM cw_current WHERE stream_id=? AND event_id=?""",
+                (stream, event_id),
+            )
+            return changed.rowcount == 1
+
     def build_snapshot(
         self,
         *,
@@ -2329,12 +2339,20 @@ class CyberWorkspaceStore:
                 ).fetchall()
             }
             current_rows = [
-                dict(row) for row in conn.execute("""SELECT c.*,
+                dict(row) for row in conn.execute("""SELECT c.*, p.event_id AS parked_eid,
                     CASE WHEN c.event IN ('pulse','wait') THEN
                     (SELECT e.at FROM cw_events e WHERE e.stream_id=c.stream_id
                       AND e.project_key=c.project_key AND e.seq<c.max_seq AND e.event!='pulse'
-                      ORDER BY e.seq DESC LIMIT 1) END AS progress_at FROM cw_current c""").fetchall()
+                      ORDER BY e.seq DESC LIMIT 1) END AS progress_at FROM cw_current c
+                    LEFT JOIN cw_parked p ON p.stream_id=c.stream_id AND p.event_id=c.event_id""").fetchall()
             ]
+            from . import journal
+
+            for head in current_rows:
+                payload = json.loads(head["snapshot_json"])
+                head["progress"] = journal.recent(
+                    conn, head["project_key"], head["stream_id"], payload.get("turn_id"), head["max_seq"]
+                )
             task_rows = [
                 dict(row)
                 for row in conn.execute(
@@ -2998,8 +3016,23 @@ class CyberWorkspaceStore:
                 "has_active_job": any(j["status"]=="working" for j in jobs),
             }
 
+            item["progress"] = row.get("progress")
+            # Stale desks move out of the 3D view without changing execution state.
+            # A fresh observation can keep a long task visible even with no new CW/1 event.
+            last_signal = parse_iso_datetime(eff.get("last_observed_at")) or now - timedelta(days=1)
+            can_park = reason == "progress_unverified" and not item["has_active_job"] and not eff.get("wake_at")
+            parked = can_park and (
+                row.get("parked_eid") == snap["event_id"]
+                or (eff["age_seconds"] >= 7200 and (now - last_signal).total_seconds() >= 7200)
+            )
+            item["parked"] = parked
+            item["can_park"] = can_park and not parked
             pstat = ensure_project_stat(pk)
-            if effective_status in {"working", "standby"}:
+            if parked:
+                queues[source_to_queue(source)].append(item)
+                group_stats[group]["standby"] += 1
+                pstat["standby"] += 1
+            elif effective_status in {"working", "standby"}:
                 dynamic_workstations.append(item)
                 if effective_status == "working":
                     group_stats[group]["active"] += 1
@@ -3088,6 +3121,7 @@ class CyberWorkspaceStore:
         )
         waiting_threads = sum(1 for w in workstations if w.get("explicit_wait"))
 
+        parked_count = sum(1 for q in queues.values() for w in q if w.get("parked"))
         formatted_recent = []
         for ev in recent_events:
             p_name, p_color = project_info(ev.get("project_key") or "unassigned")
@@ -3138,14 +3172,15 @@ class CyberWorkspaceStore:
                 "today_completed": today_completed,
                 "week_completed": week_completed,
                 "active_threads": active_threads,
-                "standby_threads": standby_threads,
+                "standby_threads": standby_threads + parked_count,
                 "waiting_threads": waiting_threads,
                 "sleeping_threads": sum(w["reason"] in ("scheduled_sleep","wake_pending") for w in workstations),
-                "unverified_threads": sum(w["reason"] in ("progress_unverified","wake_unverified") for w in workstations),
+                "unverified_threads": parked_count + sum(w["reason"] in ("progress_unverified","wake_unverified") for w in workstations),
+                "parked_threads": parked_count,
                 "resident_total": resident_total,
                 "resident_busy": resident_busy,
                 "resident_waiting": resident_waiting,
-                "offline_threads": sum(len(v) for v in queues.values()),
+                "offline_threads": sum(len(v) for v in queues.values()) - parked_count,
                 "retention_days": RETENTION_DAYS,
                 "by_project": by_project,
                 "by_group": list(group_stats.values()),

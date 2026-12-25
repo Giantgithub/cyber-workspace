@@ -1,0 +1,261 @@
+.wt-tab,
+.wt-panel header,
+.wt-controls,
+.wt-meta,
+.wt-export,
+.wt-panel button,
+.wt-panel a,
+.wt-controls label,
+.tp-detail h4,
+.tp-detail button,
+.tp-park {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wt-tab {
+  padding: 13px 14px;
+  width: 100%;
+  border-radius: 15px;
+  color: #27272a;
+  background: #f6f6f7;
+  margin-bottom: 20px;
+  font-size: 14px;
+  font-weight: 580;
+  transition: background 0.2s;
+}
+.wt-tab svg:last-child {
+  margin-left: auto;
+}
+.wt-tab[aria-pressed="true"] {
+  background: #202023;
+  color: white;
+}
+.wt-tab:not([aria-pressed="true"]):hover,
+.wt-controls button:hover,
+.wt-export a:hover,
+.tp-reply:hover {
+  background: #ebebed;
+}
+.wt-panel {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 8px 0 24px;
+}
+.wt-panel header {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.wt-panel h2 {
+  font-size: 23px;
+  letter-spacing: -0.04em;
+  margin: 0 0 5px;
+}
+.wt-controls {
+  margin: 18px 0 22px;
+  flex-wrap: wrap;
+}
+.wt-controls select,
+.wt-controls button,
+.wt-controls label,
+.wt-export a,
+.tp-reply,
+.tp-park button {
+  border: 1px solid #16161914;
+  border-radius: 11px;
+  background: #fafafa;
+  padding: 8px 12px;
+  font-size: 13px;
+  font-weight: 520;
+  color: #323235;
+  text-decoration: none;
+  min-height: 36px;
+  max-width: 100%;
+}
+.wt-controls input {
+  min-width: 0;
+  background: transparent;
+  border: none;
+  color: inherit;
+  font: inherit;
+}
+.wt-controls select {
+  max-width: min(100%, 240px);
+}
+.wt-export a {
+  font-size: 12px;
+  min-height: 32px;
+  border-radius: 20px;
+}
+.wt-panel article {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.wt-panel time {
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  padding-top: 2px;
+  color: #58585f;
+}
+.wt-entry {
+  padding: 0 0 25px 22px;
+  position: relative;
+  border-left: 1px solid #dedee3;
+  overflow-wrap: anywhere;
+}
+.wt-panel article:last-of-type .wt-entry {
+  border-color: transparent;
+}
+.wt-meta {
+  flex-wrap: wrap;
+  font-size: 13px;
+  gap: 7px 12px;
+  color: #67676d;
+}
+.wt-meta i {
+  position: absolute;
+  left: -5px;
+  top: 7px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 4px #fff;
+}
+.wt-meta button {
+  font-weight: 620;
+  color: #1b1b1e;
+  gap: 3px;
+  padding: 0;
+}
+.wt-kind {
+  padding: 2px 9px;
+  background: #f2f2f5;
+  border-radius: 20px;
+  font-size: 12px;
+}
+.wt-wait,
+.wt-interrupt {
+  background: #fff3df;
+  color: #895109;
+}
+.wt-goal {
+  display: block;
+  margin-top: 9px;
+  font-size: 15px;
+  font-weight: 610;
+}
+.wt-entry .wt-goal + p {
+  margin-top: 3px;
+  color: #56565d;
+}
+.wt-entry p {
+  margin: 7px 0;
+  color: #19191c;
+}
+.wt-entry summary {
+  font-size: 12px;
+  color: #66666e;
+  cursor: pointer;
+  width: fit-content;
+}
+.wt-entry details[open] summary {
+  margin: 0 0 5px;
+}
+.tp-detail {
+  padding: 16px;
+  background: #f6f6f8;
+  border-radius: 15px;
+  font-size: 14px;
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+.tp-detail h4 {
+  font-weight: 610;
+  margin: 0 0 10px;
+  font-size: 14px;
+}
+.tp-detail ol {
+  margin: 0;
+  padding-left: 22px;
+  line-height: 1.65;
+}
+.tp-detail li::marker {
+  color: #83838a;
+  font-variant-numeric: tabular-nums;
+}
+.tp-detail ol + button,
+.tp-detail ol + div {
+  margin-top: 12px;
+}
+.tp-detail .tp-reply {
+  background: white;
+}
+.tp-result p {
+  margin: 0 0 10px;
+  line-height: 1.6;
+}
+.tp-result strong {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 13px;
+}
+.tp-result button {
+  font-size: 12px;
+  color: #52525a;
+}
+.tp-park {
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+.tp-park small,
+.pv-copy .tp-goal {
+  display: block;
+  color: #68686e;
+  font-size: 12px;
+}
+.pv-copy:has(.tp-goal) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 710px) {
+  .wt-tab {
+    margin: 0 0 10px;
+    width: auto;
+    padding: 10px 13px;
+    border-radius: 13px;
+  }
+  .wt-panel {
+    padding: 4px 0;
+  }
+  .wt-panel h2 {
+    font-size: 21px;
+  }
+  .wt-panel article {
+    grid-template-columns: 45px minmax(0, 1fr);
+  }
+  .wt-entry {
+    padding-left: 15px;
+  }
+  .wt-meta {
+    gap: 6px;
+  }
+  .wt-controls {
+    gap: 6px;
+  }
+  .wt-controls label,
+  .wt-controls button,
+  .wt-controls select {
+    padding: 7px;
+  }
+  .wt-controls select {
+    max-width: 132px;
+  }
+  .wt-controls label > svg {
+    display: none;
+  }
+  .wt-export a {
+    padding: 5px 9px;
+  }
+}

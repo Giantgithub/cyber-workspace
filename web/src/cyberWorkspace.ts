@@ -1,5 +1,5 @@
 import {runtimeLabel,wakeLine} from "./presence";
-import { english, tr } from "./locale";
+import { english, tr, stepText } from "./locale";
 import type {
   CyberGroupId,
   CyberWorkspaceSnapshot,
@@ -249,12 +249,12 @@ export function formatWorkstationCardLines(
   if(!desk.resident && (desk.wake_at || desk.reason==="confirmed_running" || desk.reason==="idle_10m" || desk.reason==="progress_unverified")){
     const progress=desk.last_progress_at||desk.last_active_at;
     const recent=progress?tr("最近进展 ","Last progress ")+formatRelativeTimeFromIso(progress,nowMs):"";
-    return {primary:desk.task_summary,secondary:[wakeLine(desk,nowMs)||desk.project_name,recent].filter(Boolean).join(" · "),timeTooltip:formatLocalDateTime(progress)};
+    return {primary:stepText(desk.progress?.current_action || desk.task_summary),secondary:[wakeLine(desk,nowMs)||desk.project_name,recent].filter(Boolean).join(" · "),timeTooltip:formatLocalDateTime(progress)};
   }
   if (!desk.resident && !desk.card_primary) {
     const rel = desk.last_active_at ? formatRelativeTimeFromIso(desk.last_active_at, nowMs) : formatRelativeAge(desk.age_seconds);
     return {
-      primary: desk.task_summary,
+      primary: stepText(desk.progress?.current_action || desk.task_summary),
       secondary: `${desk.project_name} · ${rel}`,
       timeTooltip: formatLocalDateTime(desk.last_active_at),
     };

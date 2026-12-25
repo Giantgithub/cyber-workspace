@@ -403,6 +403,13 @@ def apply_cw_migrations(conn: sqlite3.Connection) -> dict[str, Any]:
         "CREATE INDEX IF NOT EXISTS idx_cw_events_project_ver ON cw_events(project_key,archive_version)"
     )
 
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_cw_progress ON cw_events(stream_id,project_key,turn_id,seq)"
+    )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS cw_parked(stream_id TEXT PRIMARY KEY,event_id TEXT NOT NULL)"
+    )
+
     # Backfill work_date and archive_version on upgraded v1.0 rows
     rows = conn.execute(
         "SELECT rowid, event_id, at, work_date, archive_version FROM cw_events WHERE work_date IS NULL OR archive_version = 0"

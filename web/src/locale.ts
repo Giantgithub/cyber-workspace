@@ -59,3 +59,36 @@ export function localizeSnapshot(snapshot: CyberWorkspaceSnapshot, demo: boolean
     return value;
   })) as CyberWorkspaceSnapshot;
 }
+
+const actions: Record<string, string> = {
+  查阅文件: "Read file",
+  修改文件: "Edit file",
+  写入文件: "Write file",
+  查看目录: "Browse directory",
+  查找文件: "Find files",
+  检索代码: "Search code",
+  检查图像: "Inspect image",
+  查阅资料: "Research",
+  修改笔记本: "Edit notebook",
+  "运行 Python 测试": "Run Python tests",
+  "运行 Python 脚本": "Run Python script",
+  "检查 Python 代码": "Check Python code",
+  运行前端测试: "Run frontend tests",
+  构建前端: "Build frontend",
+  检查代码规范: "Lint code",
+  检查类型: "Check types",
+  "检查 Git 差异": "Review Git diff",
+  "检查 Git 状态": "Check Git status",
+  查看提交记录: "Read commit history",
+  提交代码: "Commit changes",
+  推送代码: "Push changes",
+  获取远端更新: "Fetch updates",
+  请求网络接口: "Request API",
+  执行远程操作: "Remote operation",
+  "等待确认下一步操作。": "Waiting for confirmation.",
+  "本轮已停止，等待下一步。": "Turn ended. Ready for the next step.",
+};
+export function stepText(s: string) {
+  const [label, ...tail] = s.split(" · ");
+  return [tr(label, actions[label] ?? label), ...tail].join(" · ");
+}

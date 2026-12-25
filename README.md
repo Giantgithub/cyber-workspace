@@ -1,8 +1,8 @@
 # Cyber Workspace
 
-**English** · [简体中文](README.zh-CN.md) · [Deployment guide](docs/hosting.md) · [Connectors](docs/connectors.md) · [Download v0.4.2](https://github.com/Giantgithub/cyber-workspace/archive/refs/tags/v0.4.2.zip)
+**English** · [简体中文](README.zh-CN.md) · [Deployment guide](docs/hosting.md) · [Connectors](docs/connectors.md) · [Download v0.4.3](https://github.com/Giantgithub/cyber-workspace/archive/refs/tags/v0.4.3.zip)
 
-> **New in v0.4.2** · [Optional project monitoring](docs/monitor.md). Let an external supervisor flag overdue requests, missed wake signals, interrupted jobs and results ready for review. Routine checks use no model. Upgrading keeps monitoring and reply access off until you enable them for each project.
+> **New in v0.4.3** · [Progress and daily timeline](docs/progress.md). Open **Projects → Today’s timeline** to see what changed, review the steps behind a result and export a day of work. Reply excerpts are available on demand.
 
 A self-hosted workspace for AI sessions that started in different tools, projects and weeks. Keep working in your usual client. Open the office to see who needs your attention, or return to a project to find the thread that produced a result.
 
@@ -36,6 +36,12 @@ Each project keeps an index of current and past sessions. Select a portrait to f
 - **Supervisor** is optional. Ask a question with up to eight selected updates or enable periodic checks in **Settings → Supervisor**. Reply access needs a separate grant. The supervisor cannot send instructions or approve actions.
 - [Long-running work](docs/presence.md) tracks activity, execution evidence and scheduled wakes separately. Try **Demo → Long task demo** without a model.
 
+## Review the day
+
+Follow each turn from the initial description to the latest step. Filter by project and export Markdown or JSON Lines. Upgrade the dashboard and collector together.
+
+![Progress and reply excerpts with synthetic data](docs/timeline-en.png)
+
 ## Connect real work
 
 The hosted dashboard cannot see your computer by itself. Install the collector on each machine that runs agents. Use a fresh folder for a fresh device identity. Do not copy a live `.cwdata` directory to another device.
@@ -57,7 +63,7 @@ The hosted dashboard cannot see your computer by itself. Install the collector o
    These commands print JSON. Review and merge only the relevant configuration in your client. Do not overwrite existing hooks or install the same hook twice. See [client setup](docs/connectors.md#client-hooks).
 4. Start a task in that project. Choose **Live**. Confirm the right project and device appear, then check a completed turn in **Messages**. For a single-machine Python setup, the local server already consumes its own queue. Skip remote pairing when the collector and server share a local data directory.
 
-## What works in v0.4.2
+## What works in v0.4.3
 
 | Client | Status and projects | Replies and control |
 |---|---|---|

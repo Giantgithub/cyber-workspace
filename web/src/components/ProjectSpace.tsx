@@ -12,7 +12,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { tr, english } from "../locale";
+import { tr, english, stepText } from "../locale";
 import { formatRelativeTimeFromIso } from "../cyberWorkspace";
 import {
   counts,
@@ -27,6 +27,8 @@ import {
   type Process,
   type Project,
 } from "../projects";
+import { TurnProgress } from "./TurnProgress";
+import { WorkTimeline } from "./WorkTimeline";
 import { EvidenceFacts } from "./EvidenceFacts";
 import { wakeLine } from "../presence";
 import { RolePortrait } from "./RolePortrait";
@@ -100,6 +102,7 @@ function History({ thread, demo, close }: { thread: Process; demo: boolean; clos
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
   const [loading, setLoading] = useState(!demo);
+  const [pageHead, setPageHead] = useState(thread.event_id);
   useEffect(() => {
     const node = modal.current;
     if (!node) return;
@@ -109,6 +112,12 @@ function History({ thread, demo, close }: { thread: Process; demo: boolean; clos
   }, []);
   useEffect(() => {
     if (demo) return;
+    if (pageHead !== thread.event_id) {
+      setPageHead(thread.event_id);
+      setBefore(undefined);
+      setRows([]);
+      return;
+    }
     const ac = new AbortController();
     const q = new URLSearchParams({ project_key: thread.project_key, stream_id: thread.stream_id });
     if (before) q.set("before_seq", String(before));
@@ -127,7 +136,7 @@ function History({ thread, demo, close }: { thread: Process; demo: boolean; clos
         if (!ac.signal.aborted) setLoading(false);
       });
     return () => ac.abort();
-  }, [before, thread.event_id, thread.project_key, thread.stream_id, demo, retry]);
+  }, [before, pageHead, thread.event_id, thread.project_key, thread.stream_id, demo, retry]);
   const fragment = new URLSearchParams({ stream: thread.stream_id, project: thread.project_key });
   return (
     <dialog
@@ -151,9 +160,12 @@ function History({ thread, demo, close }: { thread: Process; demo: boolean; clos
         </p>
         <div className="pv-current">
           <span className={"pv-tag pv-" + phase(thread)}>{stateText(thread)}</span>
-          <p>{thread.summary}</p>
+          <p>{stepText(thread.progress?.current_action || thread.summary)}</p>
           <EvidenceFacts data={thread} />
         </div>
+        {!demo && (
+          <TurnProgress data={thread.progress} stream={thread.stream_id} project={thread.project_key} />
+        )}
         {!thread.current && (
           <p className="pv-muted">
             {tr(
@@ -184,7 +196,7 @@ function History({ thread, demo, close }: { thread: Process; demo: boolean; clos
                   <small>
                     {historyLabel(row)} · {new Date(row.at).toLocaleString(english ? "en-US" : "zh-CN")}
                   </small>
-                  <p>{row.summary}</p>
+                  <p>{stepText(row.summary)}</p>
                 </li>
               ))}
             </ul>
@@ -219,6 +231,11 @@ interface Props {
   onAsk: (p: Project, selected: Process[]) => void;
 }
 export function ProjectSpace({ projects, selected, demo, error, loading, onSelect, onAsk }: Props) {
+  const [timeline, setTimeline] = useState(false);
+  const select = (key: string) => {
+    setTimeline(false);
+    onSelect(key);
+  };
   const [search, setSearch] = useState("");
   const visible = projects.filter((p) =>
     (p.display_name + " " + p.project_key).toLowerCase().includes(search.toLowerCase().trim()),
@@ -226,6 +243,11 @@ export function ProjectSpace({ projects, selected, demo, error, loading, onSelec
   return (
     <section className="pv-layout" aria-label={tr("项目空间", "Project space")}>
       <aside className="pv-projects">
+        <button className="wt-tab" aria-pressed={timeline} onClick={() => setTimeline(!timeline)}>
+          <Clock3 size={17} />
+          {tr("今日时间轴", "Today’s timeline")}
+          <ChevronRight size={15} />
+        </button>
         <div className="pv-row">
           <h2>{tr("我的项目", "My projects")}</h2>
           <small>{projects.length}</small>
@@ -246,8 +268,8 @@ export function ProjectSpace({ projects, selected, demo, error, loading, onSelec
             return (
               <button
                 key={p.project_key}
-                aria-pressed={selected?.project_key === p.project_key}
-                onClick={() => onSelect(p.project_key)}
+                aria-pressed={!timeline && selected?.project_key === p.project_key}
+                onClick={() => select(p.project_key)}
               >
                 <span className="pv-folder" style={{ color: p.color }}>
                   <Folder size={20} fill="currentColor" fillOpacity={0.14} />
@@ -271,7 +293,9 @@ export function ProjectSpace({ projects, selected, demo, error, loading, onSelec
             {tr("项目更新失败，稍后自动重试。", "Project refresh failed. Retrying shortly.")}
           </div>
         )}
-        {selected ? (
+        {timeline ? (
+          <WorkTimeline demo={demo} projects={projects} select={select} />
+        ) : selected ? (
           <ProjectDetail key={selected.project_key} project={selected} demo={demo} onAsk={onAsk} />
         ) : (
           <div className="pv-empty">
@@ -462,7 +486,10 @@ function ProjectDetail({
                         {t.wake_at || t.reason === "idle_10m" || t.reason === "progress_unverified"
                           ? tr("上次上报 · ", "Last report · ")
                           : ""}
-                        {t.summary}
+                        {stepText(t.progress?.current_action || t.summary)}
+                        {t.progress?.goal && t.progress.goal !== t.progress.current_action && (
+                          <small className="tp-goal">{t.progress.goal}</small>
+                        )}
                       </span>
                       <span className="pv-time">
                         {t.completions > 0 && (

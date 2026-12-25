@@ -299,6 +299,41 @@ class Tests(unittest.TestCase):
         self.assertEqual(len(self.n.rows["state"]), 1)
         self.assertEqual(cw.doctor(self.db)["queue"]["state"]["acked"], 1)
 
+    def test_explicit_adapter_notes_never_fall_back_to_prompt(self):
+        first = self.cx(cw_progress="Check map labels")
+        self.assertEqual(first["summary_kind"], "explicit")
+        self.assertEqual(first["summary"], "Check map labels")
+        e = self.cx("PostToolUse", tool_use_id="stage", cw_progress="Updated label spacing")
+        self.assertEqual(e["summary"], "Updated label spacing")
+        end = self.cx("Stop", cw_progress="24 checks passed", last_assistant_message="PRIVATE_END")
+        self.assertEqual(end["summary"], "24 checks passed")
+        self.assertNotIn("PRIVATE", str(list(self.db.iterdump())))
+        other = self.cx(session="b", cw_progress="token=PRIVATE")
+        self.assertEqual(other["summary_kind"], "fallback")
+
+    def test_safe_progress_changes_and_duplicate_tool(self):
+        self.cx()
+        params=dict(tool_name="exec_command",tool_input={"cmd":"npm run build --private NO_ARGUMENTS"})
+        first=self.cx("PostToolUse",tool_use_id="1",dt=2,**params)
+        self.assertEqual(first["summary"],"构建前端")
+        self.assertIsNone(self.cx("PostToolUse",tool_use_id="2",dt=3,**params))
+        params["tool_input"]={"cmd":"npm test --match NO_ARGUMENTS"}
+        second=self.cx("PostToolUse",tool_use_id="3",dt=4,**params)
+        self.assertEqual(second["summary"],"运行前端测试")
+        self.assertIsNone(self.cx("PostToolUse",tool_use_id="3",dt=6,**params))
+        self.assertNotIn("NO_ARGUMENTS",str(list(self.db.iterdump())))
+        self.assertNotIn("PRIVATE_RAW_CANARY",str(list(self.db.iterdump())))
+
+    def test_progress_for_native_adapters(self):
+        self.ag()
+        a=self.ag("PostToolUse",toolCall={"id":"call1","name":"run_command","args":{"CommandLine":"git diff"}})
+        self.assertEqual(a["summary"],"检查 Git 差异")
+        self.ag("Stop",last_assistant_message="Test reply")
+        self.assertIn("Test reply",str(cw.bridge.batch(self.db,cw.val(self.db,"device"))))
+        self.cc()
+        c=self.cc("PostToolUse",tool_name="Bash",tool_input={"command":"pytest"},tool_use_id="use1")
+        self.assertEqual(c["summary"],"运行 Python 测试")
+
     def test_cross_day_pulse(self):
         a = self.cx()
         self.assertIsNone(self.cx("PostToolUse", dt=60, tool_use_id="tool1"))

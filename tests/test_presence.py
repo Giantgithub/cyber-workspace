@@ -238,6 +238,22 @@ class Presence(unittest.TestCase):
         self.views("progress_unverified", wake_at=None)
         self.assertNotIn("mine", str(packet))
 
+    def test_rest_and_fresh_runner_protect_unverified_desk(self):
+        runner = self.cli["runner_event"](self.db, dict(job_id="job-2", parent_event_id=self.first["event_id"],
+            summary="Background tests", event="start"))
+        self.now += 7500
+        self.observe("running", runner)
+        self.sync()
+        desk, snap = self.views("progress_unverified")
+        self.assertTrue(desk["has_active_job"])
+        self.assertFalse(desk["can_park"])
+        self.assertFalse(snap["queues"]["codex"])
+        self.observe("sleeping", wake_at=self.now+10000)
+        self.now+=8000
+        self.sync()
+        desk, snap = self.views("scheduled_sleep")
+        self.assertFalse(desk["parked"])
+
     def test_runner_is_independent(self):
         job = dict(
             job_id="job-12",

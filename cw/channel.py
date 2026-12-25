@@ -323,7 +323,7 @@ class Hub:
                             latest_reply_id=latest[0] if latest and enabled else None,
                         )
                     )
-                return {"items": out, "can_control": write, "version": "0.4.2"}
+                return {"items": out, "can_control": write, "version": "0.4.3"}
             project = key(doc["project_key"])
             check(allowed(project), "forbidden", 403)
             if op == "policy":
@@ -340,6 +340,14 @@ class Hub:
                     )
                 return {"project_key": project, "enabled": doc["enabled"]}
             stream = key(doc["stream_id"])
+            if op == "digest":
+                from cw import journal
+
+                check(
+                    write and set(doc) == {"stream_id", "project_key", "event_id"}, "forbidden", 403
+                )
+                check(isinstance(doc["event_id"], str) and len(doc["event_id"]) <= 128)
+                return journal.owner_digest(db, project, stream, doc["event_id"])
             if op == "replies":
                 count = doc.get("limit", 1)
                 before = doc.get("before_seq", 2**63 - 1)

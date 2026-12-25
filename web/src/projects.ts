@@ -3,6 +3,7 @@ import { tr } from "./locale";
 
 import { runtimeLabel, type Evidence } from "./presence";
 export interface Process extends Evidence {
+  progress?: import("./components/TurnProgress").Progress | null;
   stream_id: string;
   event_id: string;
   project_key: string;

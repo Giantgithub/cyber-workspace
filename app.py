@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from cw import bridge, channel, console, projects, supervisor
+from cw import bridge, channel, console, journal, projects, supervisor
 from cw.engine import Local, apply_roster, demo
 from cw.settings import DATA, ROOT
 from cw.store import cw_contract_payload
@@ -108,6 +108,24 @@ class Handler(BaseHTTPRequestHandler):
                     {"owner": False},
                     headers={"Set-Cookie": self.server.sessions.cookie("", self.local_host())},
                 )
+            if op == "park":
+                channel.check(set(doc) == {"stream_id", "event_id"})
+                stream = channel.key(doc["stream_id"])
+                live = self.server.app.snapshot(evidence=self.server.channel.evidence())
+                channel.check(
+                    any(
+                        d["thread_id"] == stream
+                        and d["event_id"] == doc["event_id"]
+                        and d.get("can_park")
+                        for d in live["workstations"]
+                    ),
+                    "stale_target",
+                    409,
+                )
+                channel.check(
+                    self.server.app.store.park_seat(stream, doc["event_id"]), "stale_target", 409
+                )
+                return self.respond(200, {"parked": True})
             if op == "notion":
                 result = self.server.notion.configure(doc)
             else:
@@ -185,6 +203,25 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(
                 200, projects.project_board(app.store, evidence=self.server.channel.evidence())
             )
+        if u.path == API + "/journal":
+            try:
+                channel.check(set(args) <= {"project_key", "date", "format"})
+                report = journal.daily(app.store, args.get("date"), args.get("project_key"))
+                fmt = args.get("format", "json")
+                if fmt == "json":
+                    return self.respond(200, dict(report, owner=self.owner()))
+                body = journal.export(report, fmt).encode()
+                media = "application/x-ndjson" if fmt == "jsonl" else "text/markdown"
+                return self.respond(
+                    200,
+                    body,
+                    media + "; charset=utf-8",
+                    headers={
+                        "Content-Disposition": f'attachment; filename="activity-{report["date"]}.{fmt}"'
+                    },
+                )
+            except (ValueError, OverflowError):
+                return self.respond(400, {"detail": "invalid_request"})
         if u.path == API + "/project-history":
             try:
                 items = projects.thread_history(

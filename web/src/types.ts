@@ -52,6 +52,9 @@ export type CyberLastTask = {
 };
 
 export type CyberWorkstation = Evidence & {
+  progress?: import("./components/TurnProgress").Progress | null;
+  can_park?: boolean;
+  parked?: boolean;
   thread_id: string;
   role_id?: string | null;
   resident?: boolean;

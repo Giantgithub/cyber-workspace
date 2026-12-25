@@ -4,6 +4,8 @@
 
 A session may stop producing visible output while a job is still running. The office, project view and messages now use the same execution evidence. Device contact, the last recorded progress, the latest execution observation and the planned wake time are separate fields.
 
+After two hours with no new activity or observation, an unverified dynamic desk with no active job or wake plan moves to the queue. See [timeline and desk rules](progress.md).
+
 ## Try it locally
 
 In the extracted release folder, run `python3 app.py`. Open the local office, choose **Demo → Long task demo**, and try running for an hour, resting, an overdue wake and confirmed recovery. The sample session with a background job keeps the job active while the worker rests. Click its name for the timestamps. The controls affect sample data only.

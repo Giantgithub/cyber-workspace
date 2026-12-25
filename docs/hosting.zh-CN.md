@@ -6,10 +6,10 @@
 
 ## Docker Compose
 
-使用支持 `--wait` 的 Docker Compose v2。首次启动脚本还需要 OpenSSL。可以[下载压缩包](https://github.com/Giantgithub/cyber-workspace/archive/refs/tags/v0.4.2.zip)进入解压目录，或者用以下命令获取指定版本。
+使用支持 `--wait` 的 Docker Compose v2。首次启动脚本还需要 OpenSSL。可以[下载压缩包](https://github.com/Giantgithub/cyber-workspace/archive/refs/tags/v0.4.3.zip)进入解压目录，或者用以下命令获取指定版本。
 
 ```sh
-git clone --branch v0.4.2 --depth 1 https://github.com/Giantgithub/cyber-workspace.git
+git clone --branch v0.4.3 --depth 1 https://github.com/Giantgithub/cyber-workspace.git
 cd cyber-workspace
 sh start-docker.sh
 ```
@@ -55,7 +55,7 @@ docker compose start
 | CW_WAKE_GRACE_SECONDS | 计划唤醒后的宽限期，默认 300 秒 |
 | CW_AGENT_ALIASES | 兼容旧版自定义来源，英文逗号分隔，按普通 agent 接收。默认关闭 |
 
-升级到 v0.4.2 后，按[巡检指南](monitor.zh-CN.md)更新外部连接器。原有咨询权限不会自动扩大。原先使用特定提供方启动脚本的常驻角色，可改用 `python3 -m extensions.agent`，在发送端用 `CW_TEAM_PREFIX` 保持原进程前缀，默认值为 team。
+升级到 v0.4.3 时，配套更新工作台和每台设备上的采集器，启用[进度详情](progress.zh-CN.md)。可选的外部连接器见[巡检指南](monitor.zh-CN.md)。原有咨询权限不会自动扩大。原先使用特定提供方启动脚本的常驻角色，可改用 `python3 -m extensions.agent`，在发送端用 `CW_TEAM_PREFIX` 保持原进程前缀，默认值为 team。
 
 Compose 中新增环境配置时，按需在服务的 environment 或私有覆盖文件中指定。不要把宿主机整个环境和密钥目录交给容器。
 
